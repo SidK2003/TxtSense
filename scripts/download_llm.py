@@ -18,7 +18,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.config import MODELS_DIR, RUNTIME_DIR  # noqa: E402
+from src.config import MODELS_DIR, RUNTIME_DIR, STORE_PREVIEW  # noqa: E402
 from src.gpu_check import BUNDLE, VERSION, detect_gpus, engine_backend  # noqa: E402
 
 ENGINE_FILES = {
@@ -77,6 +77,16 @@ MODEL_PRESETS = {
     },
 }
 
+# Immutable Hugging Face commits and LFS SHA-256 values for the Store presets.
+STORE_MODELS = {
+    "qwen3.5-2b": ("f6d5376be1edb4d416d56da11e5397a961aca8ae",
+                   "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"),
+    "qwen3.5-4b": ("e87f176479d0855a907a41277aca2f8ee7a09523",
+                   "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"),
+    QWEN_9B: ("3885219b6810b007914f3a7950a8d1b469d598a5",
+              "91898433cf5ce0a8f45516a4cc3e9343b6e01d052d01f684309098c66a326c59"),
+}
+
 USER_AGENT = "TxtSense-Downloader/1.0"
 SETUP_MODEL_PRESETS = ("qwen3.5-2b", "qwen3.5-4b", QWEN_9B)
 DownloadProgress = Callable[[str, int, int], None]
@@ -107,6 +117,7 @@ def download_file(
     *,
     progress: DownloadProgress | None = None,
     expected_header: bytes = b"",
+    expected_digest: str = "",
 ) -> Path:
     """
     Download `url` to `destination` safely.
@@ -131,6 +142,7 @@ def download_file(
     try:
         if progress is not None:
             progress(destination.name, 0, 0)
+        digest = sha256() if expected_digest else None
         with urllib.request.urlopen(request, timeout=60) as response:
             total_header = response.headers.get("Content-Length")
             total_bytes = int(total_header) if total_header and total_header.isdigit() else 0
@@ -143,6 +155,8 @@ def download_file(
                     chunk = response.read(chunk_size)
                     if not chunk:
                         break
+                    if digest is not None:
+                        digest.update(chunk)
                     out_file.write(chunk)
                     downloaded += len(chunk)
 
@@ -163,6 +177,8 @@ def download_file(
 
         if not downloaded or (total_bytes and downloaded != total_bytes):
             raise IOError(f"Incomplete download of {destination.name}.")
+        if digest is not None and digest.hexdigest() != expected_digest:
+            raise ValueError("File verification failed. Please download the file again.")
         if expected_header:
             with temp_file.open("rb") as contents:
                 if contents.read(len(expected_header)) != expected_header:
@@ -279,11 +295,14 @@ def download_model(
     print(f"Repo: {repo}")
     print(f"Info: {preset['description']}")
 
-    if not dest.exists() or force:
+    revision, digest = "main", ""
+    if STORE_PREVIEW:
+        revision, digest = STORE_MODELS[preset_key]
+    elif not dest.exists() or force:
         verify_hf_file_exists(repo, filename)
 
-    url = f"https://huggingface.co/{repo}/resolve/main/{filename}"
-    download_file(url, dest, force=force, progress=progress, expected_header=b"GGUF")
+    url = f"https://huggingface.co/{repo}/resolve/{revision}/{filename}"
+    download_file(url, dest, force=force, progress=progress, expected_header=b"GGUF", expected_digest=digest)
     print(f"[ok] Model ready at: {dest}")
     return dest
 

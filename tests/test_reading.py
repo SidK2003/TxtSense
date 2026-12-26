@@ -915,5 +915,146 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.app.read_bytes(), b"old")
 
 
+class StorePreviewTests(unittest.TestCase):
+    def test_preview_ignores_direct_registration_and_ai_preferences(self):
+        # Run with clean module imports just like a frozen Store entry point.
+        script = """
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from src import distribution, install_location
+
+distribution.store_root = Path(sys.argv[1])
+sys.frozen = True
+with patch.object(install_location, "installed_folder", side_effect=AssertionError):
+    from src import config
+assert config.APP_ROOT == distribution.store_root
+assert config.REGISTERED_INSTALL_FOLDER is None
+config.update_user_config({"ai_enabled": True, "auto_float_button": False,
+                           "instant_explain_mode": True, "host": "example.invalid"})
+cfg = config.load_config()
+assert not cfg.ai_enabled and cfg.cache_enabled
+assert not cfg.auto_float_button and not cfg.instant_explain_mode
+assert cfg.host == "127.0.0.1"
+assert cfg.hotkey == "Ctrl+Shift+Space"
+assert cfg.selection_toggle_hotkey == "Ctrl+Space"
+assert not cfg.cache_path.exists()
+"""
+        with TemporaryDirectory() as folder:
+            subprocess.run([sys.executable, "-B", "-c", script, folder], check=True, timeout=15)
+
+    def test_store_entry_never_runs_setup_or_upgrade(self):
+        script = """
+import ctypes
+import sys
+from pathlib import Path
+from unittest.mock import patch
+import runpy
+from src import distribution
+
+def launch(flag):
+    with patch.object(sys, "argv", ["TxtSense.exe", flag]):
+        try:
+            runpy.run_module("scripts.store_app", run_name="__main__")
+        except SystemExit as exc:
+            assert "scripts.check_store" not in sys.modules
+            return exc.code
+        raise AssertionError("Missing launcher exit")
+
+root = Path(sys.argv[1])
+distribution.store_root = root
+from src import main
+with (patch.object(distribution, "package_root", return_value=root),
+      patch.object(main, "QuickMeaningApp") as app,
+      patch("src.single_instance.SingleInstanceLock") as lock,
+      patch.object(ctypes.windll.user32, "MessageBoxW", return_value=1)):
+    lock.return_value.acquire.return_value = False
+    assert launch("--check-preview") == 0
+    assert not list(root.iterdir())
+    app.assert_not_called()
+    lock.return_value.acquire.return_value = True
+    assert launch("--check-update") == 0
+    app.return_value.start.assert_called_once()
+    app.return_value.shutdown.assert_called_once()
+    lock.return_value.release.assert_called_once()
+    assert (root / "data/config.json").is_file()
+    assert not list(root.rglob("*.exe"))
+"""
+        with TemporaryDirectory() as folder:
+            subprocess.run([sys.executable, "-B", "-c", script, folder], check=True, timeout=15)
+
+
+
+class ProtectedStorageTests(unittest.TestCase):
+    def test_saved_terms_offline_reopen_dedup_view_and_delete(self):
+        from src.protected_storage import ProtectedTerms
+        from src.saved_terms import SavedTermsView
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "saved_terms.db"
+            terms = ProtectedTerms(path)
+            text = "SeedlingPrivate  \u65e5"
+            answer = "Private explanation"
+            self.assertTrue(terms.save(text, answer))
+            self.assertFalse(terms.save(text.lower(), answer + " ", source="Private source"))
+            self.assertTrue(terms.save(text, "Another meaning"))
+            view = SavedTermsView(width=720)
+            terms.save_view(view)
+            terms = ProtectedTerms(path)
+            self.assertEqual(terms.load_view(), view)
+            newest, older = terms.list()
+            self.assertEqual((older.text, older.meaning, older.source), (text, answer, "Private source"))
+            terms.delete(newest.id)
+            self.assertEqual(terms.list(), [older])
+            for secret in (text, text.lower(), answer, "Private source", "Another meaning"):
+                self.assertNotIn(secret.encode(), path.read_bytes())
+
+    def test_cache_reopen_clear_and_private_lookup_keys(self):
+        from src.protected_storage import ProtectedCache, ProtectedTerms
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder / "cache.db"
+            saved = ProtectedTerms(folder / "saved_terms.db")
+            saved.save("SavedText", "SavedMeaning")
+            term, model, answer = "CaseSensitiveTerm", "PersonalModelPath", "SecretAnswer"
+            cache = ProtectedCache(path, prompt_key="language1")
+            cache.put(term, model, answer)
+            cache.put("other", model, "Unknown term")
+            cache.close()
+            for value in (term, model, answer, "language1"):
+                self.assertNotIn(value.encode(), path.read_bytes())
+            cache = ProtectedCache(path, prompt_key="language2")
+            self.assertIsNone(cache.get(term, model))
+            cache.close()
+            cache = ProtectedCache(path, prompt_key="language1")
+            try:
+                self.assertEqual(cache.get(term, model), answer)
+                self.assertIsNone(cache.get(term.lower(), model))
+                self.assertIsNone(cache.get(term, model + "2"))
+                self.assertEqual(cache.clear(), 1)
+                self.assertEqual(saved.list()[0].text, "SavedText")
+            finally:
+                cache.close()
+
+    def test_protection_failure_never_writes_plaintext(self):
+        from src.protected_storage import ProtectedCache, ProtectedTerms
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = ProtectedCache(root / "cache.db")
+            terms = ProtectedTerms(root / "saved_terms.db")
+            try:
+                with patch("src.protected_storage._dpapi", side_effect=OSError):
+                    cache.put("secret", "model", "sensitive")
+                    with self.assertRaises(OSError):
+                        terms.save("secret", "sensitive")
+                self.assertEqual(cache.count(), 0)
+                self.assertEqual(terms.list(), [])
+                cache.put("secret", "model", "sensitive")
+                with cache._conn:
+                    cache._conn.execute("UPDATE definitions SET payload=?", (b"damaged",))
+                self.assertIsNone(cache.get("secret", "model"))
+            finally:
+                cache.close()
+
+
 if __name__ == "__main__":
     exercise_cards()

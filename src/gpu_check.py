@@ -2,13 +2,15 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+import os
 import re
 import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
 from .branding import APP_NAME
-from .config import AppConfig, IS_FROZEN, PROJECT_ROOT, RUNTIME_DIR
+from .distribution import engine_environment
+from .config import AppConfig, IS_FROZEN, PROJECT_ROOT, RUNTIME_DIR, STORE_PREVIEW
 
 
 VERSION = "b13171"
@@ -47,7 +49,7 @@ def parse_devices(output: str) -> list[GPU]:
 
 def list_devices(server: Path) -> list[GPU]:
     result = subprocess.run(
-        [str(server), "-v", "--list-devices"], cwd=server.parent, capture_output=True,
+        [str(server), "-v", "--list-devices"], cwd=server.parent, capture_output=True, env=engine_environment(),
         text=True, errors="replace", timeout=8, creationflags=subprocess.CREATE_NO_WINDOW,
     )
     return parse_devices(result.stdout + "\n" + result.stderr) if result.returncode == 0 else []
@@ -85,14 +87,21 @@ def detect_gpus() -> list[GPU]:
     # CUDA is optional and downloaded only on request. Resolve the actual CUDA
     # ordinal against llama-server after installation, before starting a model.
     try:
+        tool = str(Path(os.environ["SystemRoot"]) / "System32/nvidia-smi.exe") if STORE_PREVIEW else "nvidia-smi"
         result = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True,
+            [tool, "--query-gpu=name", "--format=csv,noheader"], capture_output=True,
             text=True, errors="replace", timeout=3, creationflags=subprocess.CREATE_NO_WINDOW,
         )
         names = [n.strip() for n in result.stdout.splitlines() if n.strip()] if not result.returncode else []
     except (OSError, subprocess.TimeoutExpired):
         names = []
     cuda = [GPU(name, f"CUDA{i}") for i, name in enumerate(names)]
+    if STORE_PREVIEW:
+        if not cuda:
+            cuda = [GPU(card.name, f"CUDA{i}") for i, card in enumerate(
+                card for card in devices if "nvidia" in card.name.lower()
+            )]
+        return cuda + sorted(devices, key=lambda gpu: gpu.integrated)
     if not cuda:
         for folder in (RUNTIME_DIR / "cuda", RUNTIME_DIR):
             server = folder / SERVER_NAME
@@ -110,6 +119,9 @@ def detect_gpus() -> list[GPU]:
 def match_gpu(devices: list[GPU], name: str, device: str) -> GPU | None:
     # Ordinals may change after a reboot or driver update.
     matches = [gpu for gpu in devices if gpu.name == name]
+    if STORE_PREVIEW and device:
+        backend = "cuda" if device.startswith("CUDA") else "vulkan"
+        matches = [gpu for gpu in matches if gpu.backend == backend]
     return next((gpu for gpu in matches if gpu.device == device), matches[0] if matches else None)
 
 

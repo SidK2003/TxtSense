@@ -1,0 +1,55 @@
+TxtSense uses pystray 0.19.5 for the Windows notification icon and menu.
+Copyright (C) 2016-2022 Moses Palmér and contributors. See individual file headers.
+pystray and its use are covered by the GNU Lesser General Public License
+version 3 or later. No warranty is provided. The library is unmodified.
+https://pypi.org/project/pystray/0.19.5/
+
+In this folder, COPYING.LGPL contains the LGPLv3 and COPYING contains the GPLv3.
+The complete library Python sources are in _internal/pystray in the app folder.
+TxtSense's MIT license is in _internal/LICENSE. You may modify pystray, recombine
+TxtSense with an interface-compatible modified version, and reverse engineer
+for debugging those changes. Nothing in the TxtSense terms limits these rights.
+Other components retain their own licenses.
+
+Making a separate development copy on Windows x64
+
+Exit TxtSense. Use a private development PC with Windows Developer Mode
+enabled and the Microsoft.VCLibs.140.00.UWPDesktop x64 framework installed.
+Use Windows PowerShell from a writable folder. Substitute the app's actual
+installation directory for the example below. You can find it with
+Get-AppxPackage *TxtSense* | Select-Object Name, InstallLocation
+or unpack a copy of the MSIX with the Windows SDK MakeAppx unpack command.
+Only use files from a trusted installation. Do not change the installed app.
+
+$original = 'C:\Example\TxtSense'
+$copy = Join-Path $PWD 'TxtSense-LocalTray'
+if (Test-Path $copy) { throw 'Use a fresh folder.' }
+if (Get-AppxPackage TxtSense.LocalTray) { throw 'Local copy already registered.' }
+New-Item -ItemType Directory -Path $copy
+foreach ($item in 'TxtSense.exe','_internal','Logos','Notices','AppxManifest.xml') {
+    Copy-Item -LiteralPath (Join-Path $original $item) -Destination $copy -Recurse
+}
+$manifest = Join-Path $copy 'AppxManifest.xml'
+[xml]$xml = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8
+$xml.Package.Identity.Name = 'TxtSense.LocalTray'
+$xml.Package.Identity.Publisher = 'CN=TxtSense Local Development'
+$xml.Save($manifest)
+
+Edit the Python files inside the copy's _internal\pystray folder preserving
+the interfaces used by TxtSense. Use dependencies compatible with the included
+Python 3.13 runtime. The executable and other files in that copy are the
+application object code and resources. No app rebuild or publisher key is
+needed. Register your own copy using the following command.
+
+Add-AppxPackage -Register $manifest
+
+Launch TxtSense.LocalTray!TxtSense using its package family, as follows.
+
+$local = Get-AppxPackage TxtSense.LocalTray
+Start-Process explorer.exe "shell:AppsFolder\$($local.PackageFamilyName)!TxtSense"
+
+The local copy uses a new profile. Keep your copy in place while registered.
+Exit it before making further changes. To remove only this development
+registration and its private profile, use the following command.
+
+Get-AppxPackage TxtSense.LocalTray | Remove-AppxPackage

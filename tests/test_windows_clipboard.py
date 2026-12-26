@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 import subprocess
 import unittest
+from uuid import uuid4
 from unittest.mock import patch
 
 
@@ -38,6 +39,15 @@ def isolate():
     # Let Windows name the station for this logon session. CWF_CREATE_ONLY
     # prevents the harness from joining an already-existing station.
     station = create_station(None, 1, 0x02000000, None)
+    if not station and ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        # An interactive session may already own the system-generated name.
+        # Windows requires administrator rights for an explicit station name.
+        # Never attach to an existing station, even on a retry.
+        station = create_station(f"TxtSenseClipboard{uuid4().hex}", 1, 0x02000000, None)
+        if not station:
+            print("Session station already exists (183). Private station creation failed",
+                  ctypes.get_last_error(), "Windows requires elevation for a unique station name.")
+            sys.exit(77)
     if not station:
         print("Cannot create a private window station", ctypes.get_last_error())
         sys.exit(77)
@@ -185,6 +195,34 @@ def run():
             print("PASS  unrelated clipboard update before reading stays untouched")
         finally:
             backup.release()
+
+        # A real Windows Edit control performs the copy on this isolated
+        # station. Send WM_COPY directly so no input reaches the real desktop.
+        send_message = bind(user32, "SendMessageW", ctypes.c_ssize_t, wintypes.HWND,
+                            wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        editor = require(create_window(0, "EDIT", "a sunrise here", 0, 0, 0, 240, 32,
+                                       None, None, None, None))
+        try:
+            send_message(editor, 0x00B1, 2, 9)  # EM_SETSEL
+            publish(original, {text_fmt: plain, html_fmt: html})
+            request = capture.SelectionRequest(editor, os.getpid())
+
+            def copy_from_editor():
+                send_message(editor, 0x0301, 0, 0)  # WM_COPY
+                return True
+
+            with (
+                patch.object(capture, "foreground_window", return_value=editor),
+                patch.object(capture, "_copy_keys_down", return_value=False),
+                patch.object(capture, "try_uia_selected_text", return_value=None),
+                patch.object(capture, "_send_ctrl_c", side_effect=copy_from_editor),
+            ):
+                assert capture._copy_selection(request, owner, False) == "sunrise"
+            assert payload(text_fmt, len(plain)) == plain
+            assert payload(html_fmt, len(html)) == html
+            print("PASS  native Edit selection and clipboard restoration")
+        finally:
+            require(destroy(editor))
 
         # Exercise the full fallback against a real Windows clipboard. Readers
         # can open it with NULL, in which case there is no PID to compare.

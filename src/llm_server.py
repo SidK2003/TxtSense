@@ -19,7 +19,8 @@ import threading
 import time
 from typing import Callable, Iterator
 
-from .config import AppConfig
+from .distribution import engine_environment
+from .config import AppConfig, STORE_PREVIEW
 from .diagnostics import record_failure
 
 
@@ -206,6 +207,15 @@ class LlamaServerManager:
         self.config.log_path.parent.mkdir(parents=True, exist_ok=True)
         self._log_file = open(self.config.log_path, "w", encoding="utf-8", errors="replace")
 
+        if STORE_PREVIEW:
+            import socket
+            import secrets
+
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                self.config.port = sock.getsockname()[1]
+            self.config.session_key = secrets.token_hex(32)
+
         # Keep flags lean: single slot (-np 1), configurable context,
         # prompt caching on, web UI off, and reasoning/thinking disabled by default.
         cmd = [
@@ -240,6 +250,12 @@ class LlamaServerManager:
             f"[llm-server] Starting on {self.config.host}:{self.config.port} "
             f"(ngl={self.config.gpu_layers}, idle_unload={self.config.idle_unload_seconds}s)..."
         )
+        if STORE_PREVIEW:
+            # Keep the ephemeral key out of command lines and preferences.
+            env = engine_environment() or {k: v for k, v in os.environ.items() if not k.startswith("LLAMA_")}
+            if self.config.gpu_layers == 0:
+                env["CUDA_VISIBLE_DEVICES"] = "-1"
+            env["LLAMA_API_KEY"] = self.config.session_key
         self._process = subprocess.Popen(
             cmd,
             cwd=str(self.config.server_exe.parent),
@@ -262,7 +278,7 @@ class LlamaServerManager:
                     text=True,
                     errors="replace",
                     timeout=3.0,
-                    creationflags=creation_flags,
+                    creationflags=creation_flags, env=engine_environment(),
                 )
                 self._load_mode_supported = (
                     result.returncode == 0 and "--load-mode" in result.stdout.split()
@@ -289,6 +305,11 @@ class LlamaServerManager:
             except OSError:
                 pass
             self._log_file = None
+            if STORE_PREVIEW:
+                try:
+                    self.config.log_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def _watchdog_loop(self) -> None:
         """Periodically check if llama-server has been idle longer than the timer."""

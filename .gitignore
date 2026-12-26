@@ -39,3 +39,11 @@ issues
 Todo for QMF.md
 .agents
 tests
+!/tests/
+/tests/*
+!/tests/test_store_build.py
+!/tests/test_store_identity.py
+
+# Private Store engineering notes
+/MSIX-DOSSIER.md
+/MSIX-LICENSE-AUDIT.md

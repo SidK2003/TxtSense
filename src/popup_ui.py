@@ -1514,7 +1514,7 @@ class ExplanationCard:
         has_term = bool(self._current_term)
         ready = has_term and not streaming
         answered = ready and bool(self._current_answer.strip())
-        action = self.manager._ai_action() if ready else None
+        action = self.manager._ai_action() if ready and self.manager._on_setup_ai else None
         setup_was_visible = bool(self._setup_btn.winfo_manager())
         self._setup_hint.pack_forget()
         if action:

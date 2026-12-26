@@ -66,6 +66,8 @@ from .config import (
     ai_preferences,
     DATA_DIR,
     IS_FROZEN,
+    STORE_PREVIEW,
+    RUNTIME_DIR,
     MODELS_DIR,
     REGISTERED_INSTALL_FOLDER,
     USER_CONFIG_FILE,
@@ -79,6 +81,7 @@ from .gpu_check import GPU, detect_gpus, engine_backend, list_devices, match_gpu
 from .languages import language_name
 from .language_ui import choose_language
 from .hotkey import GlobalHotkeyListener, parse_hotkey
+from . import store_safety as safety
 from .llm_client import (
     prompt_key, FollowUpHistory, LlamaClient, ReplyTruncated, SelectionTooLong, app_status_reply,
 )
@@ -118,11 +121,20 @@ class QuickMeaningApp:
         if self.config.ai_enabled:
             self._restore_processing_mode()
 
-        self.cache = (
-            DefinitionCache(self.config.cache_path)
-            if self.config.cache_enabled
-            else None
-        )
+        self.cache = None
+        if STORE_PREVIEW:
+            import sqlite3
+            from .protected_storage import ProtectedCache, ProtectedTerms
+            saved_terms = ProtectedTerms(DATA_DIR / "saved_terms.db")
+            if self.config.cache_enabled:
+                try:
+                    self.cache = ProtectedCache(self.config.cache_path)
+                except (OSError, sqlite3.Error):
+                    print("Protected cache unavailable. Continuing without caching.")
+        else:
+            saved_terms = SavedTermsStore(DATA_DIR / "saved_terms.db")
+            if self.config.cache_enabled:
+                self.cache = DefinitionCache(self.config.cache_path)
         self.tray: TrayController | None = None
         self.server = LlamaServerManager(
             self.config,
@@ -151,7 +163,7 @@ class QuickMeaningApp:
             ai_action=self._ai_action,
             ai_miss_message=self._ai_miss_message,
             on_follow_up=self._handle_follow_up,
-            saved_terms=SavedTermsStore(DATA_DIR / "saved_terms.db"),
+            saved_terms=saved_terms,
             float_timeout_ms=self.config.float_button_timeout_ms,
         )
         self.hotkey_listener = GlobalHotkeyListener(
@@ -244,7 +256,8 @@ class QuickMeaningApp:
         else:
             print("  Compute Mode      : CPU-only (0 MB VRAM)")
         print(f"  Idle VRAM Unload  : {self.config.idle_unload_seconds}s")
-        print(f"  Windows Auto-Start: {'ON' if is_autostart_enabled() else 'OFF'}")
+        if not STORE_PREVIEW:
+            print(f"  Windows Auto-Start: {'ON' if is_autostart_enabled() else 'OFF'}")
         print("  System Tray       : Right-click tray icon for controls & exit.")
         print("=" * 64)
 
@@ -480,6 +493,11 @@ class QuickMeaningApp:
 
     def _restore_processing_mode(self) -> None:
         server = self.config.server_exe
+        if STORE_PREVIEW and self.config.gpu_layers and self.config.gpu_device.startswith("CUDA"):
+            from . import store_cuda
+            if not store_cuda.ready():
+                self._use_cpu_fallback()
+                return
         if not self.config.gpu_layers:
             if engine_backend(server) != "cpu":
                 self._use_cpu_fallback()
@@ -510,7 +528,7 @@ class QuickMeaningApp:
             self.config.server_exe = cpu.server_exe
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
             print(f"Could not restore CPU engine: {error}")
-            self.config.server_exe = APP_ROOT / "runtime" / "llama" / "cpu" / "llama-server.exe"
+            self.config.server_exe = RUNTIME_DIR / "cpu" / "llama-server.exe"
             self._gpu_fallback_notice = "Open Setup AI to restore the CPU engine"
 
     def _switch_mode(self, gpu: GPU | None) -> None:
@@ -518,7 +536,12 @@ class QuickMeaningApp:
             return
         if gpu == self._selected_gpu() and not self._gpu_fallback_notice:
             return
-        if gpu and gpu.backend == "cuda":
+        if STORE_PREVIEW and gpu and gpu.backend == "cuda":
+            from . import store_cuda
+            if not store_cuda.ready():
+                self._request_ai_setup(enable_gpu=gpu)
+                return
+        if not STORE_PREVIEW and gpu and gpu.backend == "cuda":
             runtime = APP_ROOT / "runtime" / "llama"
             if not any((folder / "ggml-cuda.dll").is_file() for folder in (runtime / "cuda", runtime)):
                 self._request_ai_setup(enable_gpu=gpu)
@@ -817,7 +840,7 @@ class QuickMeaningApp:
                 cached = self.cache.get(term, cache_key)
                 if cancel_event.is_set():
                     return
-                if cached:
+                if cached and (not STORE_PREVIEW or not safety.flagged(cached)):
                     # Update only our old built-in status message, never user or model text.
                     if status_reply and cached == status_reply.replace(APP_NAME, LEGACY_NAME):
                         cached = status_reply
@@ -888,11 +911,16 @@ class QuickMeaningApp:
                     self._refresh_tray()
                 self.popup.post_done(req_id, source=source)
 
+        except safety.AnswerWithheld:
+            if not cancel_event.is_set():
+                self.popup.post_error(req_id, "TxtSense stopped this answer because it matched "
+                                      "a safety filter. Try rephrasing your question.")
+                self.popup.post_status(req_id, "Answer withheld")
         except ReplyTruncated:
             if not cancel_event.is_set():
                 partial = "".join(collected).strip()
                 message = "Incomplete answer. The AI reached its reply limit."
-                if partial:
+                if partial and not STORE_PREVIEW:
                     message += f"\n\n{partial}"
                 self.popup.post_error(req_id, message)
                 self.popup.post_status(req_id, "Incomplete answer")
@@ -901,6 +929,9 @@ class QuickMeaningApp:
                 self.popup.post_error(req_id, str(err))
         except Exception as err:
             if not cancel_event.is_set():
+                if STORE_PREVIEW:
+                    self.popup.post_error(req_id, "Local AI could not complete this request. Check your model and try again.")
+                    return
                 action = "answer the question" if follow_up is not None else "generate an explanation"
                 self.popup.post_error(req_id, f"Could not {action}:\n{err}")
 

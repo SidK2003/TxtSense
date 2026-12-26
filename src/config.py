@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 from . import __version__
+from .distribution import store_root
 from .branding import APP_NAME, LEGACY_NAME
 from .languages import LANGUAGES
 
@@ -21,7 +22,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 IS_FROZEN = getattr(sys, "frozen", False)
 DEFAULT_INSTALL_FOLDER = PROJECT_ROOT
 REGISTERED_INSTALL_FOLDER = None
-if IS_FROZEN:
+STORE_PREVIEW = store_root is not None
+if STORE_PREVIEW:
+    DEFAULT_INSTALL_FOLDER = store_root
+elif IS_FROZEN:
     from .install_location import installed_folder
 
     local_app_data = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
@@ -30,7 +34,8 @@ if IS_FROZEN:
 
 APP_ROOT = REGISTERED_INSTALL_FOLDER or DEFAULT_INSTALL_FOLDER
 
-RUNTIME_DIR = APP_ROOT / "runtime" / "llama"
+RUNTIME_DIR = PROJECT_ROOT / "engines" if STORE_PREVIEW else APP_ROOT / "runtime" / "llama"
+CUDA_DIR = APP_ROOT / "engines" / "cuda-b13171"
 MODELS_DIR = APP_ROOT / "models"
 DATA_DIR = APP_ROOT / "data"
 CACHE_TMP_DIR = APP_ROOT / ".cache" / "tmp"
@@ -110,6 +115,11 @@ class AppConfig:
         )
     )
 
+    session_key: str = field(default="", repr=False, compare=False)
+
+    def auth_headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.session_key}"} if self.session_key else {}
+
     def has_model(self) -> bool:
         return is_gguf(self.model_path)
 
@@ -164,7 +174,17 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
         _rename_instant_mode_setting(saved)
         merged_data.update(saved)
 
-    if "server_exe" in merged_data:
+    if STORE_PREVIEW:
+        # Never accept a server binary or remote endpoint
+        # from settings in the package. AI is opt-in after a successful setup.
+        merged_data = {k: v for k, v in merged_data.items() if k in {
+            "ai_enabled", "cache_enabled", "ai_hint_seen", "model_path", "known_models", "manual_models",
+            "gpu_layers", "gpu_name", "gpu_device", "explanation_language",
+            "auto_float_button", "instant_explain_mode",
+        }}
+        cfg.ai_enabled = False
+        cfg.gpu_layers = 0
+    elif "server_exe" in merged_data:
         cfg.server_exe = _resolve_app_path(str(merged_data["server_exe"]))
     elif not IS_FROZEN and not cfg.server_exe.is_file():
         # The standalone download script also installs engines side by side.
@@ -230,6 +250,13 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
             str(name).strip().lower() for name in merged_data["excluded_processes"] if str(name).strip()
         )
 
+    if STORE_PREVIEW:
+        cfg.ai_enabled = cfg.ai_enabled and bool(merged_data.get("model_path") and cfg.known_models)
+        cfg.instant_explain_mode &= cfg.auto_float_button
+        backend = "cuda" if cfg.gpu_device.startswith("CUDA") else "vulkan"
+        if not cfg.gpu_layers:
+            backend = "cpu"
+        cfg.server_exe = (CUDA_DIR if backend == "cuda" else RUNTIME_DIR / backend) / "llama-server.exe"
     return cfg
 
 
@@ -243,7 +270,7 @@ def ai_preferences(cfg: AppConfig, root: Path = APP_ROOT) -> dict:
         "gpu_name": cfg.gpu_name,
         "gpu_device": cfg.gpu_device,
         "model_path": _to_portable_path(cfg.model_path, root),
-        "server_exe": _to_portable_path(cfg.server_exe, root),
+        **({} if STORE_PREVIEW else {"server_exe": _to_portable_path(cfg.server_exe, root)}),
     }
 
 

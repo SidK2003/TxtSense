@@ -11,7 +11,8 @@ from typing import Callable
 
 from scripts.download_llm import MODEL_PRESETS, download_llama_server, download_model
 
-from .config import AppConfig, IS_FROZEN
+from .distribution import engine_environment
+from .config import AppConfig, IS_FROZEN, RUNTIME_DIR, STORE_PREVIEW
 from .diagnostics import record_failure
 from .gpu_check import BUNDLE, SERVER_NAME, GPU, engine_backend, list_devices, match_gpu, unpack_engine
 from .llm_client import LlamaClient
@@ -26,10 +27,12 @@ def check_engine(server_exe: Path) -> None:
     options = ["--version", "--help"]
     for option in options:
         result = subprocess.run(
-            [str(server_exe), option], cwd=server_exe.parent, capture_output=True,
+            [str(server_exe), option], cwd=server_exe.parent, capture_output=True, env=engine_environment(),
             text=True, errors="replace", timeout=15, creationflags=subprocess.CREATE_NO_WINDOW,
         )
         if (result.returncode & 0xFFFFFFFF) in (0xC0000135, 0xC0000139):
+            if STORE_PREVIEW:
+                raise EngineDependencyError("Check for Microsoft Store updates or try CPU processing.")
             raise EngineDependencyError(
                 "Windows could not load a library needed by the local engine. "
                 "Install Microsoft Visual C++ Redistributable (x64), then try again."
@@ -44,6 +47,18 @@ def check_engine(server_exe: Path) -> None:
 
 
 def prepare_engine(root: Path, backend: str, report: Callable) -> Path:
+    if STORE_PREVIEW:
+        if backend not in ("cpu", "vulkan", "cuda"):
+            raise ValueError("Unsupported backend")
+        if backend == "cuda":
+            from . import store_cuda
+            if not store_cuda.ready():
+                raise RuntimeError("Open Set up AI to download NVIDIA CUDA support.")
+            server = store_cuda.CUDA_DIR / SERVER_NAME
+        else:
+            server = RUNTIME_DIR / backend / SERVER_NAME
+        check_engine(server)
+        return server
     runtime = root / "runtime" / "llama"
     # Discover installed engines independently of the active mode, including
     # earlier source installations directly in runtime/llama.

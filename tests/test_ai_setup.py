@@ -168,3 +168,128 @@ class SetupTests(unittest.TestCase):
             self.cfg, self.root, "local", self.model, None, self.report, Event(), manually_added=True,
         )
         self.assertEqual(self.prepare().manual_models, (self.model,))
+
+
+class StoreAITests(unittest.TestCase):
+    def test_store_uses_only_fixed_engine_paths_and_loopback(self):
+        from src import config
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings = root / "settings.json"
+            with (patch.object(config, "STORE_PREVIEW", True),
+                  patch.object(config, "USER_CONFIG_FILE", settings),
+                  patch.object(config, "CUDA_DIR", root / "optional"),
+                  patch.object(config, "RUNTIME_DIR", root / "package")):
+                for device, layers, backend in [("CUDA0", 99, "cuda"), ("Vulkan1", 99, "vulkan"),
+                                                 ("Vulkan1", 0, "cpu")]:
+                    config.update_user_config({
+                        "host": "example.invalid", "server_exe": "unsafe.exe", "ai_enabled": True,
+                        "model_path": str(root / "my model.gguf"), "cache_enabled": True,
+                        "gpu_layers": layers, "gpu_device": device,
+                    }, config_file=settings)
+                    cfg = config.load_config(prepare_environment=False)
+                    self.assertEqual(cfg.host, "127.0.0.1")
+                    self.assertTrue(cfg.ai_enabled)
+                    self.assertTrue(cfg.cache_enabled)
+                    folder = root / "optional" if backend == "cuda" else root / "package" / backend
+                    self.assertEqual(cfg.server_exe, folder / "llama-server.exe")
+                    cfg.session_key = "secret"
+                    self.assertNotIn("secret", repr(cfg))
+                    saved = config.ai_preferences(cfg)
+                    self.assertNotIn("server_exe", saved)
+                    self.assertNotIn("session_key", saved)
+
+    def test_store_handles_both_backends_on_one_card(self):
+        from src import gpu_check
+        cuda = GPU("NVIDIA", "CUDA0")
+        vulkan = GPU("NVIDIA", "Vulkan1")
+        with (patch.object(gpu_check, "STORE_PREVIEW", True),
+              patch.object(gpu_check, "vulkan_devices", return_value=[vulkan]),
+              patch.object(gpu_check.subprocess, "run", side_effect=FileNotFoundError)):
+            devices = gpu_check.detect_gpus()
+            self.assertEqual(devices, [cuda, vulkan])
+            self.assertEqual(gpu_check.match_gpu(devices, "NVIDIA", "Vulkan0"), vulkan)
+            self.assertIsNone(gpu_check.match_gpu([cuda], "NVIDIA", "Vulkan0"))
+
+    def test_store_download_verifies_contents_before_replacing(self):
+        from io import BytesIO
+        from hashlib import sha256
+        from scripts import download_llm
+        data = b"GGUFtest"
+        with TemporaryDirectory() as tmp, patch.object(download_llm, "STORE_PREVIEW", True):
+            self.assertEqual(set(download_llm.STORE_MODELS), set(download_llm.SETUP_MODEL_PRESETS))
+            key = "qwen3.5-2b"
+            root = Path(tmp)
+            path = root / download_llm.MODEL_PRESETS[key]["filename"]
+            path.write_bytes(b"original")
+            for digest in ("0" * 64, sha256(data).hexdigest()):
+                response = BytesIO(data)
+                response.headers = {}
+                with (patch.dict(download_llm.STORE_MODELS, {key: ("revision", digest)}),
+                      patch("urllib.request.urlopen", return_value=response) as request):
+                    if digest.startswith("0000"):
+                        with self.assertRaisesRegex(ValueError, "verification"):
+                            download_llm.download_model(key, force=True, models_dir=root, progress=Mock())
+                        self.assertEqual(path.read_bytes(), b"original")
+                    else:
+                        download_llm.download_model(key, force=True, models_dir=root, progress=Mock())
+                        self.assertEqual(path.read_bytes(), data)
+                    self.assertIn("/resolve/revision/", request.call_args.args[0].full_url)
+                    self.assertFalse(path.with_suffix(".gguf.part").exists())
+
+    def test_report_only_opens_an_empty_draft(self):
+        from src import tray
+        with patch("os.startfile") as open_draft:
+            tray._report_ai()
+        open_draft.assert_called_once_with(f"mailto:{tray.REPORT_ADDRESS}?subject=TxtSense%20AI%20response")
+
+    def test_cuda_requires_setup_consent_before_install(self):
+        from src import store_cuda
+        with (patch.object(ai_setup, "STORE_PREVIEW", True),
+              patch.object(store_cuda, "ready", return_value=False),
+              patch.object(store_cuda, "download_file") as download,
+              patch.object(ai_setup, "check_engine") as launch):
+            with self.assertRaisesRegex(RuntimeError, "download NVIDIA CUDA"):
+                ai_setup.prepare_engine(Path("."), "cuda", Mock())
+            download.assert_not_called()
+            launch.assert_not_called()
+
+    def test_optional_cuda_verifies_reuses_and_rejects_changes(self):
+        from hashlib import sha256
+        from io import BytesIO
+        from src import store_cuda
+        payload = BytesIO()
+        with ZipFile(payload, "w") as archive:
+            archive.writestr("llama-server.exe", b"engine")
+            archive.writestr("unwanted.exe", b"ignored")
+        data = payload.getvalue()
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "cuda"
+            archives = [("test.zip", "https://example.invalid/test.zip", sha256(data).hexdigest())]
+            with (patch.object(store_cuda, "CUDA_DIR", folder),
+                  patch.object(store_cuda, "SUPPORT", ()),
+                  patch.object(store_cuda, "FILES", {"llama-server.exe": sha256(b"engine").hexdigest()}),
+                  patch.object(store_cuda, "engine_archives", return_value=archives),
+                  patch("urllib.request.urlopen") as fetch):
+                for content in [b"damaged", data]:
+                    response = BytesIO(content)
+                    response.headers = {}
+                    fetch.return_value = response
+                    if content != data:
+                        with self.assertRaisesRegex(ValueError, "verification"):
+                            store_cuda.install(Mock())
+                        self.assertFalse(list(root.iterdir()))
+                    else:
+                        store_cuda.install(Mock())
+                self.assertTrue(store_cuda.ready())
+                self.assertFalse((folder / "unwanted.exe").exists())
+                store_cuda.install(Mock())
+                self.assertEqual(fetch.call_count, 2)
+                (folder / "llama-server.exe").write_bytes(b"changed")
+                self.assertFalse(store_cuda.ready())
+                fetch.side_effect = InterruptedError
+                with self.assertRaises(InterruptedError):
+                    store_cuda.install(Mock())
+                self.assertEqual(list(root.iterdir()), [folder])
+                self.assertFalse(store_cuda.ready())

@@ -1,0 +1,57 @@
+TxtSense for Windows  |  Third-party notices
+
+You can reopen this folder from the Version row of the TxtSense tray menu.
+These files are available offline. Each component keeps its own terms.
+The app's MIT license is in _internal/LICENSE in the installation folder.
+
+Dictionary and interface
+------------------------
+Open English WordNet 2025 and Princeton WordNet
+Read WordNet-NOTICE.txt, WordNet-LICENSE.txt and WNDB_License.txt for
+credits, the conversion to SQLite and the applicable license terms.
+https://en-word.net/
+
+pystray 0.19.5 by Moses Palmér and contributors (LGPL v3 or later)
+See PYSTRAY.txt, COPYING and COPYING.LGPL for the license and instructions
+for using a modified copy. Its source is in _internal/pystray.
+
+Pillow 11.1.0 and bundled image libraries
+See Pillow.txt for the complete wheel acknowledgments, including FreeType,
+HarfBuzz, Brotli, libjpeg-turbo, Little CMS, WebP, PNG, OpenJPEG, TIFF, XZ
+and zlib-ng. This software is based in part on the work of the Independent
+JPEG Group.
+Portions of this software are copyright © 2024 The FreeType Project
+(www.freetype.org). All rights reserved.
+
+Python and Windows support
+--------------------------
+CPython 3.13.2, Tcl/Tk, libffi and bzip2 notices are in Python.txt.
+See also Tk.txt, expat.txt (2.6.4), mpdecimal.txt (4.0.0), openssl.txt
+(OpenSSL 3.0.15), sqlite.txt (SQLite 3.45.3), xz.txt (liblzma from XZ
+5.2.5) and zlib.txt (1.3.1). Microsoft supplies the Visual C++ desktop
+framework separately through Windows and the Microsoft Store.
+
+comtypes 1.4.8, six 1.17.0 and packaging 26.4
+See comtypes.txt, six.txt and the packaging license files.
+PyInstaller 6.22.3 bootloader and licensing exception — PyInstaller.txt.
+
+Local AI engines
+----------------
+llama.cpp b13171 and ggml by the ggml authors, CPU and Vulkan backends
+and optional CUDA backend. See llama.cpp.txt and LLVM-OpenMP.txt.
+Additional upstream notices include JSON for Modern C++, cpp-httplib,
+rotate-bits, SHA-256 and xxHash in the llama-*.txt files.
+https://github.com/ggml-org/llama.cpp/releases/tag/b13171
+
+Optional downloads
+------------------
+NVIDIA CUDA runtime and cuBLAS libraries for NVIDIA GPUs
+See NVIDIA-CUDA-12.4.txt for NVIDIA's software license, CUDA supplement
+and third-party notices. Read these terms before downloading CUDA.
+The base install does not include the CUDA binaries or a graphics driver.
+
+Qwen3.5 by the Qwen team, converted to GGUF by Unsloth
+The following optional model downloads are labeled Apache License 2.0.
+See Apache-2.0.txt. TxtSense downloads these files without changing them.
+The base install includes no model weights. Other models you select
+from your computer have their own terms.

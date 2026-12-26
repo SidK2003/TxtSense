@@ -16,7 +16,8 @@ import threading
 from typing import Callable, Iterator
 
 from .branding import APP_NAME
-from .config import AppConfig
+from .config import AppConfig, STORE_PREVIEW
+from . import store_safety as safety
 from .languages import language_name
 
 
@@ -107,6 +108,8 @@ def explanation_parts(text: str, language: str) -> tuple[str, str, str]:
                 "If two meanings fit, briefly give both."
             )
         system += ENGLISH_TRANSLATION
+    if STORE_PREVIEW:
+        system += safety.GUIDANCE
     if template == LONG_PASSAGE:
         # End with the task so the model doesn't continue or rewrite the source.
         return system, "Quoted text:\n", LONG_PASSAGE_REQUEST.format(language=name)
@@ -115,6 +118,8 @@ def explanation_parts(text: str, language: str) -> tuple[str, str, str]:
 
 def prompt_key(text: str, language: str) -> str:
     prompt = "".join(explanation_parts(text, language))
+    if STORE_PREVIEW:
+        prompt += safety.REVISION
     return sha256(prompt.encode("utf-8")).hexdigest()
 
 
@@ -197,6 +202,8 @@ class LlamaClient:
             return
 
         system = SYSTEM_PROMPT_ASK if initial_question else SYSTEM_PROMPT_FOLLOW_UP
+        if STORE_PREVIEW:
+            system += safety.GUIDANCE
         start = [{"role": "system", "content": system.format(
             language=language_name(language or self.config.explanation_language))}]
         quote = "Highlighted quote: " + json.dumps(text.strip(), ensure_ascii=False)
@@ -236,7 +243,7 @@ class LlamaClient:
     ) -> Iterator[str]:
         limit = min(requested, available)
         try:
-            yield from self._stream_chat(messages, cancel_event, max_tokens=limit)
+            yield from self._filtered_chat(messages, cancel_event, max_tokens=limit)
         except ReplyTruncated:
             if cancel_event.is_set():
                 return
@@ -244,7 +251,19 @@ class LlamaClient:
             if on_retry is None or available <= limit:
                 raise
             on_retry()
-            yield from self._stream_chat(messages, cancel_event, max_tokens=min(limit * 2, available))
+            yield from self._filtered_chat(messages, cancel_event, max_tokens=min(limit * 2, available))
+
+    def _filtered_chat(
+        self, messages: list[dict[str, str]], cancel_event: threading.Event, *, max_tokens: int,
+    ) -> Iterator[str]:
+        chunks = self._stream_chat(messages, cancel_event, max_tokens=max_tokens)
+        if not STORE_PREVIEW:
+            yield from chunks
+            return
+        for chunk in safety.filtered(chunks):
+            if cancel_event.is_set():
+                return
+            yield chunk
 
     def _count_prompt_tokens(self, messages: list[dict[str, str]], cancel_event: threading.Event) -> int:
         prompt = self._post_json("/apply-template", {
@@ -262,7 +281,8 @@ class LlamaClient:
     def _post_json(self, path: str, payload: dict) -> dict | None:
         conn = http.client.HTTPConnection(self.config.host, self.config.port, timeout=30.0)
         try:
-            conn.request("POST", path, json.dumps(payload).encode("utf-8"), {"Content-Type": "application/json"})
+            conn.request("POST", path, json.dumps(payload).encode("utf-8"),
+                         {"Content-Type": "application/json", **self.config.auth_headers()})
             response = conn.getresponse()
             if response.status in (404, 405, 501):
                 return None
@@ -307,6 +327,7 @@ class LlamaClient:
                 headers={
                     "Content-Type": "application/json",
                     "Accept": "text/event-stream",
+                    **self.config.auth_headers(),
                 },
             )
 

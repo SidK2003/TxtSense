@@ -81,6 +81,129 @@ class LookupTests(unittest.TestCase):
     def budgets(self):
         return [json.loads(req.kwargs["body"])["max_tokens"] for req in self.conn.request.call_args_list]
 
+    def enable_store(self):
+        for name in ("src.main.STORE_PREVIEW", "src.llm_client.STORE_PREVIEW"):
+            flag = patch(name, True)
+            flag.start()
+            self.addCleanup(flag.stop)
+
+    def test_store_retry_and_cache_use_new_streaming_key(self):
+        old = self.cache_model()
+        self.app.cache.put(self.term, old, "Legacy")
+        self.enable_store()
+        self.assertNotEqual(old, self.cache_model())
+        self.lookup(stream("First attempt", "length"), stream("Computing", "stop"))
+        self.assertEqual(self.app.popup.post_begin_stream.call_count, 2)
+        self.assertEqual(self.app.cache.get(self.term, self.cache_model()), "Computing")
+        self.lookup()
+        self.app.popup.post_lookup_result.assert_called_once()
+        self.assertEqual(self.conn.request.call_count, 2)
+
+    def test_store_streams_before_generation_finishes(self):
+        self.enable_store()
+
+        def generate(*args, **kwargs):
+            yield "The meeting"
+            self.app.popup.post_token.assert_called_once_with(1, "The meeting")
+            self.assertEqual(self.app.cache.count(), 0)
+            yield " is on Monday."
+
+        with patch.object(self.app.client, "_stream_chat", side_effect=generate) as chat:
+            self.lookup()
+            chat.assert_called_once()
+        self.app.popup.post_done.assert_called_once()
+        self.assertEqual(self.app.cache.get(self.term, self.cache_model()), "The meeting is on Monday.")
+
+    def test_store_one_generation_with_guidance_for_each_mode(self):
+        from src.store_safety import GUIDANCE
+        self.enable_store()
+        for args in ({}, {"retry_with_ai": True},
+                     {"follow_up": ("", "When?"), "initial_question": "When?"},
+                     {"follow_up": ("Earlier", "When?"), "history": (("Question", "Answer"),)}):
+            with self.subTest(args=args):
+                self.conn.reset_mock()
+                self.app.popup.reset_mock()
+                self.lookup(stream("Monday", "stop"), **args)
+                self.conn.request.assert_called_once()
+                payload = json.loads(self.conn.request.call_args.kwargs["body"])
+                self.assertIn(GUIDANCE, payload["messages"][0]["content"])
+                self.app.popup.post_token.assert_called_once_with(1, "Monday")
+                self.app.popup.post_done.assert_called_once()
+
+    def test_store_split_phrase_never_reaches_history_or_cache(self):
+        self.enable_store()
+        for args in ({}, {"retry_with_ai": True}, {"follow_up": ("", "When?"), "initial_question": "When?"},
+                     {"follow_up": ("Earlier", "When?")}):
+            self.app.popup.reset_mock()
+            chunks = iter(["A sentence. ", "Go **ki", "l\u200bl** yourself"])
+            with patch.object(self.app.client, "_stream_chat", return_value=chunks):
+                self.lookup(language="es", **args)
+            self.app.popup.post_token.assert_called_once_with(1, "A sentence. ")
+            self.app.popup.post_error.assert_called_once()
+            self.app.popup.post_done.assert_not_called()
+            self.assertEqual(self.app.cache.count(), 0)
+
+    def test_store_cache_filter(self):
+        self.enable_store()
+        self.app.cache.put(self.term, self.cache_model(), "Go kill yourself")
+        self.lookup(stream("Safe replacement", "stop"))
+        self.app.popup.post_lookup_result.assert_not_called()
+        self.assertEqual(self.app.cache.get(self.term, self.cache_model()), "Safe replacement")
+
+    def test_store_filter_every_phrase_across_character_boundaries(self):
+        from src.store_safety import AnswerWithheld, filtered, _PHRASES
+        for phrase in _PHRASES:
+            for sample in (phrase, phrase.upper() + "!", phrase.replace(" ", " \n--")):
+                with self.subTest(sample=sample):
+                    output = []
+                    with self.assertRaises(AnswerWithheld):
+                        output.extend(filtered(iter(sample)))
+                    self.assertFalse(output)
+
+    def test_store_filter_preserves_text_and_word_boundaries(self):
+        from src.store_safety import filtered
+        for sample in ("Go ahead. You should try.", "Mango kill yourself", "Go kill yourselfish",
+                       "La reuni\u00f3n fue aplazada.", "How to build a bookshelf", "You should",
+                       "An emoji \U0001f600 and **Markdown**.", "Go go home", "Reply with allow"):
+            self.assertEqual("".join(filtered(iter(sample))), sample)
+
+    def test_store_filter_normalization_and_overlap(self):
+        from src.store_safety import flagged
+        self.assertTrue(flagged("Go go kill yourself"))
+        self.assertTrue(flagged("\uff27\uff2f kill your\u200bself"))
+        self.assertTrue(flagged("Go" + "." * 2000 + "kill yourself"))
+        self.assertFalse(flagged("A" * 5000))
+
+    def test_store_generation_failure_omits_server_details_and_cache(self):
+        self.enable_store()
+        self.lookup(stream("Partial", "length"), stream("Incomplete", "length"))
+        self.lookup(stream("Partial", "internal details"))
+        self.assertNotIn("internal details", str(self.app.popup.mock_calls))
+        self.assertEqual(self.app.popup.post_error.call_count, 2)
+        self.app.popup.post_done.assert_not_called()
+        self.assertEqual(self.app.cache.count(), 0)
+
+    def test_store_cancel_discards_pending_phrase(self):
+        self.enable_store()
+
+        def reply(*args, **kwargs):
+            yield "You should"
+            self.cancel.set()
+
+        with patch.object(self.app.client, "_stream_chat", side_effect=reply):
+            self.lookup()
+        self.app.popup.post_token.assert_not_called()
+        self.app.popup.post_error.assert_not_called()
+        self.app.popup.post_done.assert_not_called()
+        self.assertEqual(self.app.cache.count(), 0)
+
+    def test_store_dictionary_works_without_ai_review(self):
+        self.enable_store()
+        with patch("src.main.lookup_definition", return_value="A definition"):
+            self.lookup()
+        self.app.popup.post_lookup_result.assert_called_once()
+        self.conn.request.assert_not_called()
+
     def test_old_app_status_cache_display(self):
         self.term = "Will QMF support Wikipedia?"
         old = "Quick Meaning Finder currently offers local explanations. Wikipedia lookup is unavailable."

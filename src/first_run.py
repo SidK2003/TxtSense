@@ -24,7 +24,7 @@ from .ai_setup import EngineDependencyError, prepare_ai
 from .app_icon import set_window_icon
 from .autostart import set_autostart
 from .config import (
-    APP_ROOT, DEFAULT_INSTALL_FOLDER, MODELS_DIR, REGISTERED_INSTALL_FOLDER,
+    APP_ROOT, STORE_PREVIEW, DEFAULT_INSTALL_FOLDER, MODELS_DIR, REGISTERED_INSTALL_FOLDER,
     AppConfig, is_gguf, save_user_config, update_user_config,
 )
 from .gpu_check import GPU, detect_gpus, preferred_gpu
@@ -107,6 +107,47 @@ def restore_preferences(root: Path) -> None:
     except OSError:
         active.rename(retained)
         raise
+
+
+def cuda_prompt(parent: tk.Misc, fallback: str) -> bool | None:
+    """True requests a download, False uses the alternative, closing cancels."""
+    dialog = tk.Toplevel(parent)
+    dialog.withdraw()
+    dialog.title("Download NVIDIA CUDA support?")
+    dialog.transient(parent)
+    dialog.resizable(False, False)
+    set_window_icon(dialog)
+    frame = ttk.Frame(dialog, padding=18)
+    frame.pack(fill="both", expand=True)
+    ttk.Label(frame, text="Download NVIDIA CUDA support?", font=(SEMIBOLD, 13)).pack(anchor="w")
+    ttk.Label(frame, wraplength=dialog.winfo_pixels("4i"), text=(
+        "CUDA is recommended for NVIDIA GPUs for better AI performance.\n\n"
+        "Requires an additional download of about 770 MB from the official llama.cpp GitHub repository."
+    )).pack(anchor="w", pady=(10, 16))
+    buttons = ttk.Frame(frame)
+    buttons.pack(anchor="e")
+    answer = None
+
+    def finish(value):
+        nonlocal answer
+        answer = value
+        dialog.destroy()
+
+    from .store_notices import open_notices
+    ttk.Button(buttons, text="CUDA terms", command=lambda: open_notices(cuda=True)).pack(side="left", padx=(0, 8))
+    ttk.Button(buttons, text="Download CUDA", command=lambda: finish(True)).pack(side="left")
+    alternative = ttk.Button(buttons, text=f"Use {fallback} instead", command=lambda: finish(False))
+    alternative.pack(side="left", padx=(8, 0))
+    dialog.bind("<Escape>", lambda _: finish(None))
+    dialog.update_idletasks()
+    x = parent.winfo_rootx() + (parent.winfo_width() - dialog.winfo_reqwidth()) // 2
+    y = parent.winfo_rooty() + (parent.winfo_height() - dialog.winfo_reqheight()) // 2
+    dialog.geometry(f"+{x}+{y}")
+    dialog.deiconify()
+    dialog.grab_set()
+    alternative.focus_set()
+    parent.wait_window(dialog)
+    return answer
 
 
 def run_first_setup(
@@ -365,10 +406,21 @@ def run_first_setup(
     checked = bool(enable_gpu or (preferred and (config.gpu_layers or not config.ai_enabled)))
     use_gpu = tk.BooleanVar(window, checked)
     ttk.Label(
-        acceleration, text=f"All model and engine downloads stay in your {APP_NAME} installation folder.",
+        acceleration, text=("Downloads from Hugging Face stay in app data. Existing GGUF files stay in place. "
+                            "AI runs locally and can make mistakes. Report responses from the tray."
+                            if STORE_PREVIEW else
+                            f"All model and engine downloads stay in your {APP_NAME} installation folder."),
         style="SetupHint.TLabel", wraplength=text_wrap,
     ).grid(sticky="w", pady=(0, 5))
-    if gpu:
+    backend_choice = None
+    if STORE_PREVIEW:
+        ttk.Label(acceleration, text="AI processing").grid(sticky="w")
+        options = ["CPU"] + [f"{card.device} · {card.name}" for card in devices]
+        backend_choice = ttk.Combobox(acceleration, state="readonly", values=options, width=48)
+        backend_choice.current(devices.index(gpu) + 1 if checked and gpu in devices else 0)
+        backend_choice.grid(sticky="ew", pady=(4, 0))
+        controls.append(backend_choice)
+    elif gpu:
         checkbox = ttk.Checkbutton(
             acceleration, text=f"Use GPU acceleration - {gpu.name}", variable=use_gpu,
         )
@@ -398,7 +450,8 @@ def run_first_setup(
     worker = None
     completed_root = None
 
-    def prepare(root: Path, preset: str, path: Path, gpu_enabled: bool, selection_mode: str) -> None:
+    def prepare(root: Path, preset: str, path: Path, selected_gpu: GPU | None, selection_mode: str,
+                download_cuda: bool) -> None:
         last_message = None
 
         def report(file_name: str, downloaded: int = 0, total: int = 0) -> None:
@@ -427,9 +480,12 @@ def run_first_setup(
                 candidate.model_path = root / "models" / MODEL_PRESETS[RECOMMENDED_MODEL]["filename"]
                 candidate.auto_float_button = selection_mode != "hotkey"
                 candidate.instant_explain_mode = selection_mode == "instant"
+            if download_cuda:
+                from . import store_cuda
+                store_cuda.install(report)
             if preset != "restore":
                 candidate = prepare_ai(
-                    candidate, root, preset, path, gpu if gpu_enabled else None, report, cancelled,
+                    candidate, root, preset, path, selected_gpu, report, cancelled,
                     relocate=locate if preset == "local" else None,
                     manually_added=picked_file and preset == "local",
                 )
@@ -453,7 +509,9 @@ def run_first_setup(
             status.set("Download failed. Check your connection or choose a local GGUF with CPU mode.")
         else:
             status.set(f"Setup couldn’t finish. {error}")
-        if use_gpu.get():
+        if backend_choice is not None and backend_choice.current() > 0:
+            status.set(status.get() + " Try CPU under AI processing.")
+        elif backend_choice is None and use_gpu.get():
             status.set(status.get() + " Clear Use GPU acceleration to try the CPU.")
         if isinstance(error, EngineDependencyError):
             runtime_link.grid(row=progress_row + 2, column=0, sticky="e")
@@ -586,6 +644,24 @@ def run_first_setup(
             browse_model()
             if not local_file.get():
                 return
+        selected_gpu = gpu if use_gpu.get() else None
+        if backend_choice is not None:
+            index = backend_choice.current()
+            selected_gpu = devices[index - 1] if index > 0 else None
+        download_cuda = False
+        if STORE_PREVIEW and preset != "skip" and selected_gpu and selected_gpu.backend == "cuda":
+            from . import store_cuda
+            if not store_cuda.ready():
+                fallback = next((card for card in devices if card.backend == "vulkan"
+                                 and card.name == selected_gpu.name), None)
+                choice = cuda_prompt(window, "Vulkan" if fallback else "CPU")
+                if choice is None:
+                    return
+                if choice:
+                    download_cuda = True
+                else:
+                    selected_gpu = fallback
+                    backend_choice.current(devices.index(fallback) + 1 if fallback else 0)
         window.title(title)
         for control in controls:
             control.state(["disabled"])
@@ -596,7 +672,7 @@ def run_first_setup(
         progress.configure(mode="indeterminate")
         progress.start(16)
         worker = Thread(
-            target=prepare, args=(root, preset, Path(local_file.get()), use_gpu.get(), mode.get()),
+            target=prepare, args=(root, preset, Path(local_file.get()), selected_gpu, mode.get(), download_cuda),
             name="AISetup",
         )
         worker.start()

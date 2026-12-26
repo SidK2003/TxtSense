@@ -21,9 +21,10 @@ import pystray
 from scripts.download_llm import MODEL_PRESETS
 
 from .branding import APP_NAME
+from .store_notices import open_notices
 from . import __version__
 from .app_icon import load_app_icon
-from .config import MODELS_DIR, is_gguf
+from .config import STORE_PREVIEW, MODELS_DIR, is_gguf
 from .gpu_check import GPU
 from .windows_theme import prefer_dark_menus
 
@@ -60,6 +61,23 @@ class _TrayIcon(pystray.Icon):
         if lparam == 0x0205:  # WM_RBUTTONUP
             self.update_menu()
         return super()._on_notify(wparam, lparam)
+
+
+REPORT_ADDRESS = "siddharthkhodke@gmail.com"
+
+
+def _report_ai():
+    """Open a blank, user-controlled draft. No selection or answer is included."""
+    import os
+    import ctypes
+
+    try:
+        os.startfile(f"mailto:{REPORT_ADDRESS}?subject=TxtSense%20AI%20response")
+    except OSError:
+        ctypes.windll.user32.MessageBoxW(
+            None, f"Email {REPORT_ADDRESS} to report a response. Leave out personal information.",
+            "Report AI response", 0x40,
+        )
 
 
 class TrayController:
@@ -147,6 +165,47 @@ class TrayController:
                 None,
                 enabled=False,
             ),
+            *self._model_controls(),
+            pystray.MenuItem(
+                'Show Buttons on Text Selection',
+                self._handle_select_float_button,
+                checked=lambda _item: self._is_auto_float_enabled()
+                and not self._is_instant_explain_enabled(),
+                radio=True,
+            ),
+            pystray.MenuItem(
+                'Explain Automatically on Text Selection',
+                self._handle_select_instant_explain,
+                checked=lambda _item: self._is_auto_float_enabled()
+                and self._is_instant_explain_enabled(),
+                radio=True,
+            ),
+            pystray.MenuItem(
+                "Use Keyboard Shortcuts Only",
+                self._handle_select_paused,
+                checked=lambda _item: not self._is_auto_float_enabled(),
+                radio=True,
+            ),
+            pystray.Menu.SEPARATOR,
+            *self._management_controls(),
+            pystray.MenuItem(f"Version {__version__}", open_notices if STORE_PREVIEW else None, enabled=STORE_PREVIEW),
+            pystray.MenuItem("Exit", self._handle_exit),
+        )
+
+        self._ready_event.clear()
+        self._stopped_event.clear()
+        paused = not self._is_auto_float_enabled()
+        instant = self._is_auto_float_enabled() and self._is_instant_explain_enabled()
+        self._icon = _TrayIcon(
+            name="QuickMeaningFinder",
+            icon=_create_tray_image(paused=paused, instant_explain=instant),
+            title=APP_NAME,
+            menu=menu,
+        )
+        self._icon.run_detached(setup=self._on_icon_setup)
+
+    def _model_controls(self):
+        return (
             pystray.MenuItem(
                 self._configured_model_label, None, enabled=False, visible=lambda _item: self._ai_enabled(),
             ),
@@ -172,27 +231,10 @@ class TrayController:
                 enabled=lambda _item: self._get_model_switch_status() is None,
             ),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem(
-                'Show Buttons on Text Selection',
-                self._handle_select_float_button,
-                checked=lambda _item: self._is_auto_float_enabled()
-                and not self._is_instant_explain_enabled(),
-                radio=True,
-            ),
-            pystray.MenuItem(
-                'Explain Automatically on Text Selection',
-                self._handle_select_instant_explain,
-                checked=lambda _item: self._is_auto_float_enabled()
-                and self._is_instant_explain_enabled(),
-                radio=True,
-            ),
-            pystray.MenuItem(
-                "Use Keyboard Shortcuts Only",
-                self._handle_select_paused,
-                checked=lambda _item: not self._is_auto_float_enabled(),
-                radio=True,
-            ),
-            pystray.Menu.SEPARATOR,
+        )
+
+    def _management_controls(self):
+        processing = (
             pystray.MenuItem(
                 "AI Processing Mode (CPU/GPU)", pystray.Menu(self._mode_items),
                 visible=lambda _item: self._ai_action() is None,
@@ -209,6 +251,8 @@ class TrayController:
                 enabled=lambda _item: self._is_model_loaded(),
             ),
             pystray.Menu.SEPARATOR,
+        )
+        processing += (
             pystray.MenuItem(
                 "Saved Words && Explanations", self._handle_open_saved_terms,
                 enabled=lambda _item: self._on_open_saved_terms is not None,
@@ -218,6 +262,10 @@ class TrayController:
                 self._handle_clear_cache,
                 enabled=lambda _item: self._get_cache_count() > 0,
             ),
+        )
+        if STORE_PREVIEW:
+            return processing + (pystray.MenuItem("Report AI response by email…", _report_ai),)
+        return processing + (
             pystray.MenuItem(
                 "Start with Windows",
                 self._handle_toggle_autostart,
@@ -230,21 +278,7 @@ class TrayController:
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Check for Updates...", self._on_check_updates),
-            pystray.MenuItem(f"Version {__version__}", None, enabled=False),
-            pystray.MenuItem("Exit", self._handle_exit),
         )
-
-        self._ready_event.clear()
-        self._stopped_event.clear()
-        paused = not self._is_auto_float_enabled()
-        instant = self._is_auto_float_enabled() and self._is_instant_explain_enabled()
-        self._icon = _TrayIcon(
-            name="QuickMeaningFinder",
-            icon=_create_tray_image(paused=paused, instant_explain=instant),
-            title=APP_NAME,
-            menu=menu,
-        )
-        self._icon.run_detached(setup=self._on_icon_setup)
 
     def _model_items(self) -> Iterator[pystray.MenuItem]:
         paths = set(self._get_known_models())
