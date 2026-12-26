@@ -49,7 +49,7 @@ try {
         --add-data "$PWD/assets/wordnet/wordnet-2025.sqlite3;assets/wordnet" `
         --add-data "$PWD/assets/wordnet/*.txt;assets/wordnet" `
         --add-data "$PWD/assets/wordnet/LICENSE.md;assets/wordnet" `
-        --add-data "$PWD/assets/app_icon1.png;assets" --add-data "$PWD/assets/actions/*.png;assets/actions" `
+        --add-data "$PWD/assets/new symbol.png;assets" --add-data "$PWD/assets/actions/*.png;assets/actions" `
         --add-data "$PWD/LICENSE;." --specpath $work --workpath "$work/build" `
         --distpath "$work/payload" @extra $entry
     if ($LASTEXITCODE) { throw "Freezing failed" }
