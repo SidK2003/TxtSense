@@ -121,8 +121,8 @@ def cuda_prompt(parent: tk.Misc, fallback: str) -> bool | None:
     frame.pack(fill="both", expand=True)
     ttk.Label(frame, text="Download NVIDIA CUDA support?", font=(SEMIBOLD, 13)).pack(anchor="w")
     ttk.Label(frame, wraplength=dialog.winfo_pixels("4i"), text=(
-        "CUDA is recommended for NVIDIA GPUs for better AI performance.\n\n"
-        "Requires an additional download of about 770 MB from the official llama.cpp GitHub repository."
+        f"CUDA is optional on supported NVIDIA GPUs. You can also use {fallback} without this download.\n\n"
+        "CUDA requires a download of about 770 MB from the official llama.cpp GitHub repository."
     )).pack(anchor="w", pady=(10, 16))
     buttons = ttk.Frame(frame)
     buttons.pack(anchor="e")
@@ -133,8 +133,8 @@ def cuda_prompt(parent: tk.Misc, fallback: str) -> bool | None:
         answer = value
         dialog.destroy()
 
-    from .store_notices import open_notices
-    ttk.Button(buttons, text="CUDA terms", command=lambda: open_notices(cuda=True)).pack(side="left", padx=(0, 8))
+    from .store_notices import open_cuda_terms
+    ttk.Button(buttons, text="CUDA terms", command=open_cuda_terms).pack(side="left", padx=(0, 8))
     ttk.Button(buttons, text="Download CUDA", command=lambda: finish(True)).pack(side="left")
     alternative = ttk.Button(buttons, text=f"Use {fallback} instead", command=lambda: finish(False))
     alternative.pack(side="left", padx=(8, 0))
@@ -278,7 +278,7 @@ def run_first_setup(
         )
         startup.grid(sticky="w")
         ttk.Label(
-            launch_options, text="You can change this anytime from the system tray.",
+            launch_options, text="You can change this anytime in Settings.",
             wraplength=text_wrap, style="SetupHint.TLabel",
         ).grid(sticky="w", padx=(22, 0), pady=(0, 3))
         desktop = ttk.Checkbutton(launch_options, text="Create a desktop shortcut", variable=desktop_shortcut)
@@ -327,7 +327,7 @@ def run_first_setup(
         if path:
             if add_model and Path(path).resolve().parent == MODELS_DIR.resolve() and is_gguf(Path(path)):
                 local_file.set("")
-                status.set(f"This model is already in {APP_NAME}. Select it from Change AI Model.")
+                status.set(f"This model is already in {APP_NAME}. Choose it in Manage models.")
                 return
             status.set("")
             missing_message.set("")
@@ -368,7 +368,7 @@ def run_first_setup(
             choice.state(["disabled"])
         else:
             controls.append(choice)
-    download_hint = f"{APP_NAME} reuses models already downloaded to its models folder."
+    download_hint = f"{APP_NAME} downloads each model once. Keep the file to avoid downloading it again."
     if installed:
         download_hint = f"Models already in your {APP_NAME} models folder are grayed out."
     ttk.Label(
@@ -393,7 +393,7 @@ def run_first_setup(
         )
     if choose_folder:
         ttk.Label(
-            panels["skip"], text="Use the offline dictionary. Set up AI anytime from the tray menu.",
+            panels["skip"], text="Use the offline dictionary. Set up AI in Settings → Local AI.",
             style="SetupHint.TLabel", wraplength=text_wrap,
         ).grid(sticky="w")
 
@@ -406,17 +406,20 @@ def run_first_setup(
     checked = bool(enable_gpu or (preferred and (config.gpu_layers or not config.ai_enabled)))
     use_gpu = tk.BooleanVar(window, checked)
     ttk.Label(
-        acceleration, text=("Downloads from Hugging Face stay in app data. Existing GGUF files stay in place. "
-                            "AI runs locally and can make mistakes. Report responses from the tray."
+        acceleration, text=("GGUF files downloaded from Hugging Face stay in the app’s models folder. "
+                            "AI runs locally and can make mistakes. Report responses in Settings → About."
                             if STORE_PREVIEW else
-                            f"All model and engine downloads stay in your {APP_NAME} installation folder."),
+                            f"Downloaded GGUF files stay in the {APP_NAME} models folder."),
         style="SetupHint.TLabel", wraplength=text_wrap,
     ).grid(sticky="w", pady=(0, 5))
     backend_choice = None
     if STORE_PREVIEW:
         ttk.Label(acceleration, text="AI processing").grid(sticky="w")
         options = ["CPU"] + [f"{card.device} · {card.name}" for card in devices]
-        backend_choice = ttk.Combobox(acceleration, state="readonly", values=options, width=48)
+        backend_choice = ttk.Combobox(
+            acceleration, name="processing", style="Setup.TCombobox", font=BODY_FONT,
+            state="readonly", values=options, width=38,
+        )
         backend_choice.current(devices.index(gpu) + 1 if checked and gpu in devices else 0)
         backend_choice.grid(sticky="ew", pady=(4, 0))
         controls.append(backend_choice)
@@ -598,7 +601,7 @@ def run_first_setup(
                     set_autostart(start_on_sign_in.get(), executable=executable)
                 except OSError:
                     traceback.print_exc()
-                    failures.append("Couldn’t change Windows startup. You can change it from the tray icon.")
+                    failures.append("Couldn’t change Windows startup. You can change it in Settings.")
                 if desktop_shortcut.get():
                     try:
                         create_desktop_shortcut(executable)
@@ -611,7 +614,7 @@ def run_first_setup(
             elif candidate.ai_enabled:
                 show_completion(f"Selected model · {candidate.model_path.name}")
             else:
-                show_completion("Dictionary only · Set up AI anytime from the tray menu.")
+                show_completion("Dictionary only · Set up AI in Settings → Local AI.")
             if failures:
                 messagebox.showwarning(f"{APP_NAME} installed", "\n\n".join(failures), parent=window)
             return

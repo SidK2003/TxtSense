@@ -3,7 +3,6 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
-import sys
 import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
@@ -127,38 +126,29 @@ class SetupTests(unittest.TestCase):
         self.cfg = candidate
         self.assertEqual(self.prepare().known_models, candidate.known_models)
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows tray")
-    def test_menu_tracks_folder_and_external_files_and_ends_with_add(self):
-        from src.tray import TrayController
-        import pystray
+    def test_settings_tracks_folder_and_external_files(self):
+        from src.settings_ui import model_choices
 
         models = self.root / "models"
         models.mkdir(parents=True)
         local = models / self.model.name
         local.write_bytes(b"GGUFexample")
         (models / "invalid.gguf").write_bytes(b"invalid")
-        tray = TrayController.__new__(TrayController)
-        tray._get_known_models = lambda: (local, self.model)
-        tray._get_manual_models = lambda: (self.model,)
-        tray._get_model_path = lambda: self.model
-        tray._ai_enabled = lambda: True
-        tray._on_select_model = Mock()
-        added = []
-        tray._on_add_model = lambda: added.append(True)
-        with patch("src.tray.MODELS_DIR", models):
-            menu = pystray.Menu(tray._model_items)
-            items = list(menu)
-            self.assertEqual(len(items), 4)
-            self.assertEqual(items[-1].text, "Add Model…")
-            items[-1](None)
-            self.assertEqual(added, [True])
-            self.assertNotEqual(items[0].text, items[1].text)
-            active = next(item for item in items if item.checked)
-            self.assertIn("(manually added)", active.text)
-            active(None)
-            tray._on_select_model.assert_called_once_with(self.model)
+        self.cfg.known_models = (self.model,)
+        self.cfg.manual_models = (self.model,)
+        self.cfg.model_path = self.model
+        self.cfg.ai_enabled = True
+        with patch("src.settings_ui.MODELS_DIR", models):
+            items = list(model_choices(self.cfg))
+            self.assertEqual(len(items), 2)
+            self.assertNotEqual(items[0][0], items[1][0])
+            self.assertEqual({item[1] for item in items}, {local, self.model})
+            active, = [item for item in items if item[2]]
+            self.assertIn("(manually added)", active[0])
+            self.assertEqual(active[1], self.model)
             self.model.unlink()
-            self.assertTrue(any(item.text.startswith("Locate ") for item in menu))
+            self.assertTrue(any(label.startswith("Locate ") and not checked
+                                for label, _, checked in model_choices(self.cfg)))
 
     @patch("src.ai_setup.prepare_engine")
     @patch("src.ai_setup.probe_model")
@@ -211,6 +201,33 @@ class StoreAITests(unittest.TestCase):
             self.assertEqual(gpu_check.match_gpu(devices, "NVIDIA", "Vulkan0"), vulkan)
             self.assertIsNone(gpu_check.match_gpu([cuda], "NVIDIA", "Vulkan0"))
 
+    def test_setup_rechecks_existing_preset_before_probing(self):
+        from hashlib import sha256
+        from scripts import download_llm
+        key = "qwen3.5-4b"
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "models" / download_llm.MODEL_PRESETS[key]["filename"]
+            path.parent.mkdir()
+            data = b"GGUFsample"
+            path.write_bytes(data)
+            with (patch.object(download_llm, "STORE_PREVIEW", True),
+                  patch.dict(download_llm.STORE_MODELS, {key: ("rev", sha256(data).hexdigest())}),
+                  patch("urllib.request.urlopen") as fetch,
+                  patch.object(ai_setup, "prepare_engine", return_value=root / "server"),
+                  patch.object(ai_setup, "probe_model") as probe):
+                for content in (data, b"GGUFchanged"):
+                    path.write_bytes(content)
+                    args = (AppConfig(), root, key, path, None, Mock(), Event())
+                    if content == data:
+                        self.assertEqual(ai_setup.prepare_ai(*args).model_path, path)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "checksum"):
+                            ai_setup.prepare_ai(*args)
+                        self.assertEqual(path.read_bytes(), content)
+                probe.assert_called_once()
+                fetch.assert_not_called()
+
     def test_store_download_verifies_contents_before_replacing(self):
         from io import BytesIO
         from hashlib import sha256
@@ -238,10 +255,12 @@ class StoreAITests(unittest.TestCase):
                     self.assertFalse(path.with_suffix(".gguf.part").exists())
 
     def test_report_only_opens_an_empty_draft(self):
-        from src import tray
-        with patch("os.startfile") as open_draft:
-            tray._report_ai()
-        open_draft.assert_called_once_with(f"mailto:{tray.REPORT_ADDRESS}?subject=TxtSense%20AI%20response")
+        from src import report_ui
+        with patch("os.startfile") as open_draft, patch.object(report_ui, "show_report") as dialog:
+            report_ui.show_report_dialog(Mock())
+            open_draft.assert_not_called()
+            dialog.call_args.args[2]()
+        open_draft.assert_called_once_with(f"mailto:{report_ui.REPORT_ADDRESS}?subject=TxtSense%20AI%20response")
 
     def test_cuda_requires_setup_consent_before_install(self):
         from src import store_cuda

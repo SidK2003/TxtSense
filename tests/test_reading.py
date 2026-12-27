@@ -242,6 +242,129 @@ def check_popup_motion(manager):
                 assert not win.winfo_exists()
 
 
+def check_store_dialogs(root):
+    import threading
+    from src import store_settings, report_ui, store_dialog
+
+    for contrast in (False, True):
+        with (
+            patch.object(store_dialog, "high_contrast_enabled", return_value=contrast),
+            patch.object(store_settings.config, "load_config", return_value=store_settings.config.AppConfig()),
+            patch.object(store_settings.config, "update_user_config") as write,
+        ):
+            report_ui.show_report(root, "support@example.com", lambda: None)
+            report = root.children["report"]
+            store_settings.show_settings(root, threading.Lock())
+            window = root.children["advanced"]
+            root.update()
+            actions = window.children["actions"].children
+            attrs = ("background", "font", "padx", "pady") if contrast else ("style", "padding")
+            for attr in attrs:
+                assert str(actions["save"][attr]) == str(report.children["actions"].children["open"][attr])
+            report.destroy()
+            size = window.winfo_width(), window.winfo_height()
+            for index in (1, 2, 3, 0):
+                window.children["tabs"].children[f"tab{index}"].invoke()
+                root.update()
+                assert size == (window.winfo_width(), window.winfo_height())
+                pages = [page for child in window.winfo_children() for page in child.winfo_children()
+                         if page.winfo_name().startswith("page") and page.winfo_ismapped()]
+                assert [page.winfo_name() for page in pages] == [f"page{index}"]
+                assert pages[0].winfo_height() >= pages[0].winfo_reqheight()
+            actions["restore"].invoke()
+            actions["cancel"].invoke()
+            write.assert_not_called()
+
+
+def check_processing_colors(root):
+    """Check the actual setup dropdown before focus, on focus and after reopening."""
+    from tkinter import ttk
+    from src import first_run, ui_style
+    from src.gpu_check import GPU
+
+    def find_box(parent):
+        for child in parent.winfo_children():
+            if isinstance(child, ttk.Combobox):
+                return child
+            found = find_box(child)
+            if found is not None:
+                return found
+
+    results = []
+
+    def inspect():
+        box = find_box(root)
+        window = box.winfo_toplevel()
+        try:
+            style = ttk.Style(box)
+            def color(option, *states):
+                return style.lookup(box["style"], option, ("readonly", *states))
+
+            for name in ("TButton", "TCheckbutton", "TRadiobutton"):
+                assert ".focus" not in str(style.layout(name))
+            assert style.lookup("TButton", "bordercolor", ("focus",)) == ui_style.FOCUS_RING
+            assert style.lookup("TRadiobutton", "background", ("focus",)) == ui_style.BG_BUTTON_HOVER
+            if len(results) == 1:
+                assert box["values"][1].startswith("Vulkan1")
+            popup = box.tk.call("ttk::combobox::PopdownWindow", box)
+            results.append((
+                box.instate(["readonly"]), box.get(), color("fieldbackground"), color("foreground"),
+                color("fieldbackground", "focus"), color("bordercolor", "focus"),
+                color("fieldbackground", "disabled"), color("arrowcolor", "active"),
+                box.tk.call(f"{popup}.f.l", "cget", "-background"),
+                box.tk.call(f"{popup}.f.l", "cget", "-foreground"),
+            ))
+        finally:
+            window.destroy()
+
+    with (patch.object(first_run, "high_contrast_enabled", return_value=False),
+          patch.object(first_run, "STORE_PREVIEW", True)):
+        for devices in ([], [GPU("AMD", "Vulkan1", True)], [GPU("AMD", "Vulkan1")]):
+            root.after(40, inspect)
+            first_run.run_first_setup(first_run.AppConfig(), parent=root, devices=devices)
+    assert len(results) == 3
+    for result, label in zip(results, ("CPU", "CPU", "Vulkan1")):
+        readonly, selected, *colors = result
+        assert readonly and selected.startswith(label), result
+        assert colors == [
+            ui_style.BG_HEADER, ui_style.TEXT_PRIMARY, ui_style.BG_HEADER, ui_style.FOCUS_RING,
+            ui_style.BG_CARD, ui_style.TEXT_PRIMARY, ui_style.BG_HEADER, ui_style.TEXT_PRIMARY,
+        ], colors
+
+
+def check_about_windows(root):
+    from src import __version__, about_ui, store_dialog
+
+    with TemporaryDirectory() as tmp:
+        index = Path(tmp) / "00-READ-ME.txt"
+        index.write_text("Overview text", encoding="utf-8-sig")
+        license_file = Path(tmp) / "Example.txt"
+        license_file.write_text("License text", encoding="utf-8")
+        for contrast in (False, True):
+            with (patch.object(store_dialog, "high_contrast_enabled", return_value=contrast),
+                  patch.object(about_ui, "_notices", return_value={"Overview": index, "Example": license_file}),
+                  patch("os.startfile") as launch):
+                about_ui.show_about(root)
+                win = root.children["about"]
+                about_ui.show_about(root)
+                assert root.children["about"] is win
+                assert win.winfo_children()[0].children["version"]["text"] == f"Version {__version__}"
+                win.winfo_children()[-1].children["licenses"].invoke()
+                reader = root.children["licenses"]
+                about_ui.show_licenses(root)
+                assert root.children["licenses"] is reader
+                box = reader.children["documents"]
+                page = next(w.children["notice"] for w in reader.winfo_children() if "notice" in w.children)
+                assert page.get("1.0", "end-1c") == "Overview text"
+                box.current(1)
+                box.event_generate("<<ComboboxSelected>>")
+                root.update()
+                assert page.get("1.0", "end-1c") == "License text" and page["state"] == "disabled"
+                reader.children["close"].invoke()
+                win.winfo_children()[-1].children["close"].invoke()
+                launch.assert_not_called()
+
+
 def exercise_cards():
     # Tk needs a desktop on the interactive station to deliver key events.
     # Keep these windows off the user's desktop. No clipboard operations here.
@@ -268,6 +391,9 @@ def exercise_cards():
                                   on_retry_request=lambda *args: 10)
     root = manager.root
     try:
+        check_store_dialogs(root)
+        check_about_windows(root)
+        check_processing_colors(root)
         check_popup_motion(manager)
         cancelled.clear()
         for i in range(1, 5):

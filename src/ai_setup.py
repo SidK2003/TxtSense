@@ -139,11 +139,12 @@ def prepare_ai(
     models = root / "models"
     path = local_path if preset == "local" else models / MODEL_PRESETS[preset]["filename"]
     candidate = replace(config, ai_enabled=True, model_path=path)
-    if not candidate.has_model():
-        if preset == "local":
+    if preset == "local":
+        if not candidate.has_model():
             raise ValueError("Choose a readable GGUF model file.")
-        report("Preparing the model download")
-        download_model(preset, force=True, progress=report, models_dir=models)
+    else:
+        report("Checking the model download")
+        download_model(preset, force=not candidate.has_model(), progress=report, models_dir=models)
     report("Checking the AI engine")
     candidate = select_engine(candidate, root, gpu, report)
     report("Testing the model with a short explanation")

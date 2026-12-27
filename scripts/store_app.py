@@ -31,10 +31,10 @@ def run() -> int:
                        "Select a word and press Ctrl+Shift+Space or click Explain. "
                        "TxtSense watches for selections and shortcuts. It may use Ctrl+C "
                        "if the selection cannot be read directly. Clipboard restoration can fail.\n\n"
-                       "Use the gold tray icon to change modes or exit. "
-                       "Choose Setup AI there to add a local model. AI answers can be inaccurate.\n\n"
+                       "Click the gold tray icon for Settings. Right-click to change modes or exit. "
+                       "Choose Local AI to add a model. AI answers can be inaccurate.\n\n"
                        "The tray menu uses pystray 0.19.5 (LGPL v3 or later). "
-                       "Select Version in the tray menu for licenses and source instructions.",
+                       "Select Settings → About → Third-party licenses for notices and source instructions.",
                        "TxtSense", 0x41) != 1:
                 return 0
             update_user_config({"auto_float_button": True, "instant_explain_mode": False})

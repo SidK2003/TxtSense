@@ -16,6 +16,10 @@ class StoreIdentityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate(data, target, "1.8.1.0")
             self.assertNotIn(b"@VERSION@", data)
+            for old, new in [(b'Enabled="false"', b'Enabled="true"'),
+                             (b"TxtSenseStartup", b"Other"), (b"windows.startupTask", b"wrong")]:
+                with self.assertRaises(ValueError):
+                    validate(data.replace(old, new), target, "1.8.0.0")
             self.assertIn(b"Microsoft.VCLibs.140.00.UWPDesktop", data)
 
     @unittest.skipUnless(sys.platform == "win32", "Requires Windows package identity API")

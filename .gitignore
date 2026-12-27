@@ -41,6 +41,7 @@ Todo for QMF.md
 tests
 !/tests/
 /tests/*
+!/tests/test_settings.py
 !/tests/test_store_build.py
 !/tests/test_store_identity.py
 

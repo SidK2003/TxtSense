@@ -168,6 +168,7 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
             if value is not None:
                 merged_data[key] = value
 
+    saved = {}
     if USER_CONFIG_FILE.exists():
         with open(USER_CONFIG_FILE, "r", encoding="utf-8") as f:
             saved = json.load(f)
@@ -182,13 +183,15 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
             "gpu_layers", "gpu_name", "gpu_device", "explanation_language",
             "auto_float_button", "instant_explain_mode",
         }}
+        from .store_settings import preferences
+        merged_data.update(preferences(saved))
         cfg.ai_enabled = False
         cfg.gpu_layers = 0
     elif "server_exe" in merged_data:
         cfg.server_exe = _resolve_app_path(str(merged_data["server_exe"]))
     elif not IS_FROZEN and not cfg.server_exe.is_file():
         # The standalone download script also installs engines side by side.
-        for backend in ("cuda", "vulkan", "cpu"):
+        for backend in ("vulkan", "cpu", "cuda"):
             server = RUNTIME_DIR / backend / "llama-server.exe"
             if server.is_file():
                 cfg.server_exe = server

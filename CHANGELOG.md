@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.8.7
+
+- Replaced dotted focus outlines on dark buttons and tabs with a background change or solid border.
+- Fixed the pale AI processing dropdown in dark setup windows, including when reopening setup.
+- AI setup defaults to Vulkan on compatible dedicated GPUs and CPU otherwise. Integrated Vulkan and CUDA remain selectable. Saved processing choices are preserved.
+- Setup explains when downloads are reused and where GGUF files are stored.
+- Updated the email address for AI response reports.
+
+## v1.8.6
+
+- First-time Store AI setup selects the recommended 4B preset. Setup verifies existing preset files before reusing them.
+- Click the Store tray icon for Settings, with General, Local AI, Storage and About tabs. Right-click for Settings, Saved terms, Selection mode and Exit.
+- Check the active selection mode and AI status by hovering over the icon. Find managed startup and advanced preferences in General, and reporting and offline licenses in About.
+
+## v1.8.5
+
+- The Store tray now has an About window and a separate offline reader for third-party licenses. The version label is informational.
+- The AI filter recognizes a few more neutral uses of quoted English grammar examples and compound words.
+
 ## v1.8.0
 
 **Quick Meaning Finder is now TxtSense**

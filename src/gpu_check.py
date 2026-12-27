@@ -111,21 +111,26 @@ def detect_gpus() -> list[GPU]:
                 except (OSError, subprocess.TimeoutExpired):
                     pass
                 break
-    cuda_names = {card.name for card in cuda}
-    devices = [gpu for gpu in devices if gpu.name not in cuda_names]
     return cuda + sorted(devices, key=lambda gpu: gpu.integrated)
 
 
 def match_gpu(devices: list[GPU], name: str, device: str) -> GPU | None:
     # Ordinals may change after a reboot or driver update.
     matches = [gpu for gpu in devices if gpu.name == name]
-    if STORE_PREVIEW and device:
+    if device:
         backend = "cuda" if device.startswith("CUDA") else "vulkan"
         matches = [gpu for gpu in matches if gpu.backend == backend]
     return next((gpu for gpu in matches if gpu.device == device), matches[0] if matches else None)
 
 
+def default_gpu(devices: list[GPU]) -> GPU | None:
+    """Only dedicated Vulkan devices are automatic. Other GPUs remain selectable."""
+    return next((gpu for gpu in devices if gpu.backend == "vulkan" and not gpu.integrated), None)
+
+
 def preferred_gpu(config: AppConfig, devices: list[GPU]) -> GPU | None:
-    if config.gpu_name:
+    if config.gpu_name and config.gpu_device:
         return match_gpu(devices, config.gpu_name, config.gpu_device)
-    return next((gpu for gpu in devices if not gpu.integrated), None)
+    if config.gpu_name:
+        devices = [gpu for gpu in devices if gpu.name == config.gpu_name]
+    return default_gpu(devices)

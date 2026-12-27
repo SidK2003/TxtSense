@@ -2,20 +2,26 @@
 
 This unsigned Windows 10/11 x64 build uses a development identity. The interactive EXE and the Store preview share a single-instance lock. Exit the running copy from its tray icon before launching the other.
 
+Click the tray icon for Settings. Right-click for **Open settings**, **Saved terms**, **Selection mode** and **Exit TxtSense**. Hover to check the mode and AI status.
+
+## Report an AI response
+
+Open **Settings → About** and select **Report AI response by email…** to see the support address and privacy reminder. **Open email app** requests a draft with a recipient and subject only. If no draft appears, choose **Copy support email** and use your usual mail service. Nothing is sent automatically.
+
 ## Try the preview
 
 1. Start TxtSense and accept the introduction. Highlight “sunrise” and press Ctrl+Shift+Space. The English dictionary works without a model, internet access or a GPU.
-2. Right-click the gold tray icon and choose **Setup AI**. Select **Use an existing GGUF model** and browse to a trusted local chat or instruction model. TxtSense reads it in place. Alternatively, choose a preset to download from Hugging Face. Downloads use pinned revisions and SHA-256 checks before replacing a file.
-3. Under **AI processing**, select CPU, a CUDA device or a Vulkan device. CUDA requires a compatible NVIDIA driver. Confirm **Download CUDA** to fetch about 770 MB from the official llama.cpp GitHub release. **Use Vulkan instead** selects Vulkan on the same NVIDIA card without downloading CUDA. CPU is offered when no matching Vulkan device is present. Closing the prompt returns to setup. A card can appear under both APIs. TxtSense checks the engine and tests generation before saving the choice.
-4. Select “The meeting was postponed until Monday.” Press Ctrl+Shift+Space for Explain or Ctrl+Alt+Space for Ask. Try “When is the meeting?” and a follow-up. Use **AI Processing Mode (CPU/GPU)** in the tray to switch engines. Use **Change AI Model** to select another model or **Disable AI** to return to dictionary mode.
-5. Use **Save** on a completed card, then open **Saved Words & Explanations** from the tray. **Clear Cache** removes automatic AI explanations and leaves saved entries intact.
-6. To report a response, use **Report AI response by email** from the tray. It opens an email draft with a recipient and subject only. Remove any identifying details from your description before sending.
+2. Click the gold tray icon to open Settings. Choose **Local AI → Set up AI**. Select **Use an existing GGUF model** and browse to a trusted local chat or instruction model. TxtSense reads it in place. Alternatively, choose a preset to download from Hugging Face. Downloads use pinned revisions and SHA-256 checks before replacing a file.
+3. Under **AI processing**, setup selects a dedicated Vulkan GPU when available and CPU otherwise. You can select integrated Vulkan or supported CUDA devices manually. CUDA requires a compatible NVIDIA driver. Confirm **Download CUDA** to fetch about 770 MB from the official llama.cpp GitHub release. **Use Vulkan instead** selects Vulkan on the same NVIDIA card without downloading CUDA. CPU is offered when no matching Vulkan device is present. Closing the prompt returns to setup. A card can appear under both APIs. TxtSense checks the engine and tests generation before saving the choice.
+4. Select “The meeting was postponed until Monday.” Press Ctrl+Shift+Space for Explain or Ctrl+Alt+Space for Ask. Try “When is the meeting?” and a follow-up. Under **Settings → Local AI**, choose **Change** next to Processing to switch engines. Use **Manage models** to select another model or **Disable AI** to return to dictionary mode.
+5. Use **Save** on a completed card, then open **Saved terms** from the right-click menu. **Settings → Storage → Clear cache** removes automatic AI explanations and leaves saved entries intact.
+6. To report a response, use **Settings → About → Report AI response by email**. It opens an email draft with a recipient and subject only. Remove any identifying details from your description before sending.
 
 ## What the package contains
 
 The build includes the WordNet dictionary, Python/Tk runtime and CPU and Vulkan llama.cpp backends. No GGUF weights, user configuration or lookup history ship in the package.
 
-CPU and Vulkan run from the package. The optional CUDA engine lives in LocalState under engines/cuda-b13171. Setup verifies both archives and checks the extracted files against pinned SHA-256 values before activation. Update the folder version and src/store_cuda_files.py from verified archives when changing the CUDA release. The model server listens on loopback with a per-launch port and authentication key. New downloads and preferences live in the preview’s LocalState. Windows uninstall and Reset can remove these files. External GGUF files remain in place. This preview leaves autostart, GitHub updates and the EXE installer flow disabled.
+CPU and Vulkan run from the package. The optional CUDA engine lives in LocalState under engines/cuda-b13171. Setup verifies both archives and checks the extracted files against pinned SHA-256 values before activation. Update the folder version and src/store_cuda_files.py from verified archives when changing the CUDA release. The model server listens on loopback with a per-launch port and authentication key. New downloads and preferences live in the preview’s LocalState. Windows uninstall and Reset can remove these files. External GGUF files remain in place. Start with Windows is opt-in under Settings → General and uses Windows startup tasks. GitHub updates and the EXE installer flow remain disabled. General → Advanced settings opens the Store preferences editor. Save, exit and reopen to apply changes.
 
 ## Tray license and relink verification
 
@@ -23,7 +29,7 @@ Keep [PYSTRAY.txt](PYSTRAY.txt), COPYING and COPYING.LGPL in Notices and the ful
 
 ## Third-party notices
 
-Choose Version in the Store tray menu to open Notices, then read 00-READ-ME.txt. The CUDA prompt also opens NVIDIA terms independently of downloading. Keep the upstream text files byte-identical. Review licenses.json, THIRD-PARTY.txt, scripts/store_notices.py and the model pins whenever dependencies change. Refresh the hash list only after verifying upstream terms. The build fails if notice verification fails.
+Choose Settings → About → Third-party licenses to read the local notices. About shows the version and Store edition. The CUDA prompt also opens NVIDIA terms independently of downloading. Keep the upstream text files byte-identical. Review licenses.json, THIRD-PARTY.txt, scripts/store_notices.py and the model pins whenever dependencies change. Refresh the hash list only after verifying upstream terms. The build fails if notice verification fails.
 
 ## Offline data
 
@@ -33,7 +39,7 @@ Normal updates under the same package identity retain both databases. Reset or u
 
 ## Build
 
-Use a dedicated .cache/msix-build venv in this worktree. The Windows x64 wheel lock includes the direct pins from requirements-build.txt and requirements.txt plus transitive packages. Refresh the hashes when changing dependencies. To reinstall offline add --no-index --find-links=.cache/msix-wheels to the pip command if the wheels are available. Run setup once and use the same interpreter for tests and builds. Supply x64 MakeAppx.exe from the Windows SDK or Microsoft.Windows.SDK.BuildTools. This build used 10.0.28000.3231. Adjust the following paths for a fresh checkout.
+Use PowerShell 7 and a dedicated .cache/msix-build venv in this worktree. The Windows x64 wheel lock includes the direct pins from requirements-build.txt and requirements.txt plus transitive packages. Refresh the hashes when changing dependencies. To reinstall offline add --no-index --find-links=.cache/msix-wheels to the pip command if the wheels are available. Run setup once and use the same interpreter for tests and builds. Supply x64 MakeAppx.exe from the Windows SDK or Microsoft.Windows.SDK.BuildTools. This build used 10.0.28000.3231. Adjust the following paths for a fresh checkout.
 
 ```powershell
 # First setup from the Store root with standard 64-bit CPython 3.13 and Tcl/Tk
@@ -50,7 +56,7 @@ $makeappx = '.\.cache\sdk\bin\10.0.28000.0\x64\makeappx.exe'
 
 The build scopes PATH and Tcl/Tk paths and clears inherited Python and Conda overrides. An archive check rejects missing Tk files, unexpected Python native sources and byte mismatches. See .cache/store/native-sources.csv. The package declares [Microsoft's desktop framework](https://learn.microsoft.com/en-us/troubleshoot/cpp/c-runtime-packages-desktop-bridge), Microsoft.VCLibs.140.00.UWPDesktop x64 >= 14.0.33728.0. The Store handles this dependency. For local registration verify it first with Get-AppxPackage Microsoft.VCLibs.140.00.UWPDesktop. The archive check rejects local VC runtime copies. No changes to the direct installer.
 
-The output is `dist/store/TxtSense-Preview-x64.msix`. The first build downloads the pinned WordNet and engine archives. Building the package requires no CUDA downloads. Keep several GB of local space free for staging and unpacking.
+The output is `dist/store/TxtSense-Preview-x64.msix`. To update an existing local preview of the same app version, pass a higher revision such as `-PreviewRevision 1`. Windows can keep the old registration when both versions match. Release packaging always uses revision zero. The first build downloads the pinned WordNet and engine archives. Building the package requires no CUDA downloads. Keep several GB of local space free for staging and unpacking.
 
 ## Verify
 
@@ -61,7 +67,7 @@ Use Windows PowerShell 5.1 on a disposable test system with Developer Mode alrea
 .\scripts\verify_store.ps1 -MakeAppx $makeappx -ModelPath 'D:\Models\your-model.gguf' -CheckUpdate
 ```
 
-Both runs unpack the local build, register the files under the preview identity, start the packaged executable with `--check-preview`, save a report in `.cache/verify-*.txt` and unregister the preview. The script refuses to replace an existing registration. It installs no signing certificate.
+For a cached build, supply the MSIX file with `-PackagePath`. Both runs unpack the local build, register the files under the disposable TxtSense.LocalCheck identity, start the packaged executable with `--check-preview`, save a report in `.cache/verify-*.txt` and unregister the disposable copy. Checks include startup off/on/off and saving Advanced Settings. The script refuses to replace an existing registration. It installs no signing certificate.
 
 With -CheckUpdate the script registers a higher development manifest version of the same build, checks encrypted records after the update, clears the cache, reopens the saved term, and checks removal of the data directory on uninstall. When a model is supplied, its SHA-256 must match before and after testing. Repeat with signed Store builds before release.
 

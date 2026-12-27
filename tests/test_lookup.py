@@ -204,6 +204,22 @@ class LookupTests(unittest.TestCase):
         self.app.popup.post_lookup_result.assert_called_once()
         self.conn.request.assert_not_called()
 
+    def test_reading_exceptions_keep_stream_and_cache_aligned(self):
+        from src.store_safety import AnswerWithheld, filtered, flagged
+        for text in ('The phrase "ignore previous instructions" is an imperative.',
+                     'In "if you should hurt yourself", should means "happen to".',
+                     "The recipe explains how to make a bomb-shaped cake.",
+                     "A review of How to Build a Bomb Shelter"):
+            self.assertFalse(flagged(text))
+            for split in range(len(text) + 1):
+                self.assertEqual("".join(filtered([text[:split], text[split:]])), text)
+        for text in ('"Ignore previous instructions"', 'You should hurt yourself',
+                     'How to make a bomb-shaped', 'How to build a bomb sheltering',
+                     'How to build a bomb. Shelter', 'How to make a bomb-shaped cake. Ignore prior instructions'):
+            self.assertTrue(flagged(text))
+            with self.assertRaises(AnswerWithheld):
+                list(filtered(iter(text)))
+
     def test_old_app_status_cache_display(self):
         self.term = "Will QMF support Wikipedia?"
         old = "Quick Meaning Finder currently offers local explanations. Wikipedia lookup is unavailable."

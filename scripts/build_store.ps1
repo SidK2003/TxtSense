@@ -1,10 +1,13 @@
 param(
     [string]$Python = ".\.cache\msix-build\Scripts\python.exe",
     [string]$MakeAppx = "makeappx.exe",
-    [switch]$Release
+    [string]$OutputDirectory = "dist/store",
+    [switch]$Release,
+    [ValidateRange(0, 65535)][int]$PreviewRevision = 0
 )
 
 $ErrorActionPreference = "Stop"
+if ($Release -and $PreviewRevision) { throw "PreviewRevision is for local preview packages only." }
 Push-Location (Split-Path -Parent $PSScriptRoot)
 $saved = @{}
 foreach ($key in 'PATH','PYTHONPATH','PYTHONHOME','PYTHONNOUSERSITE','TCL_LIBRARY','TK_LIBRARY','PYINSTALLER_CONFIG_DIR','VIRTUAL_ENV','CONDA_PREFIX') {
@@ -35,12 +38,14 @@ try {
         $extra = @("--exclude-module", "scripts.check_store", "--exclude-module", "scripts.store_preview")
     }
     $stage = Join-Path $work "payload/TxtSense"
-    New-Item -ItemType Directory -Force $work, dist/store | Out-Null
+    New-Item -ItemType Directory -Force $work, $OutputDirectory | Out-Null
     $env:PYINSTALLER_CONFIG_DIR = Join-Path $work "pyinstaller"
     & $Python -B -m scripts.prepare_dictionary
     if ($LASTEXITCODE) { throw "WordNet preparation failed" }
     $version = & $Python -B -c 'from src import __version__; print(__version__.split("-")[0]+".0")'
     if ($version -notmatch '^\d+\.\d+\.\d+\.0$') { throw "Invalid package version" }
+    # Windows may keep the old registration when the preview version is unchanged.
+    if ($PreviewRevision) { $version = ([version]$version).ToString(3) + ".$PreviewRevision" }
     & $Python -B -c 'from src.app_icon import load_app_icon; import sys; load_app_icon().save(sys.argv[1])' "$work/TxtSense.ico" 
     if ($LASTEXITCODE) { throw "Icon generation failed" }
 
@@ -76,7 +81,7 @@ try {
     if ($LASTEXITCODE) { throw "Store native dependency check failed" }
     & $Python -B -m scripts.store_identity audit $work $target $version
     if ($LASTEXITCODE) { throw "Package identity or entry point check failed" }
-    Copy-Item -LiteralPath $candidate -Destination "$PWD/dist/store/TxtSense-$target-x64.msix" -Force
+    Copy-Item -LiteralPath $candidate -Destination (Join-Path $OutputDirectory "TxtSense-$target-x64.msix") -Force
 } finally {
     foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) }
     Pop-Location

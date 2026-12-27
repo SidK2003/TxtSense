@@ -49,39 +49,103 @@ def verify_framework(handle, label, log):
     assert "vcruntime140.dll" in found
 
 
-def check_tray(app, log):
+def controls(parent):
+    for child in parent.winfo_children():
+        yield child
+        yield from controls(child)
+
+
+def check_tray(app, log, wait_until):
     """Create the real Win32 popup menu on the private desktop without showing a shell icon."""
     import pystray
     from pystray._util import win32
-    from src import tray
+    from src import __version__, config, store_startup
     import sys
 
     assert Path(pystray.__file__).resolve() == Path(sys._MEIPASS) / "pystray" / "__init__.py"
     if getattr(pystray, "TXTSENSE_RELINK_PROBE", False):
         log("Modified pystray loaded")
     controller = app.tray
-    original = tray._TrayIcon.run_detached
+    original = pystray.Icon.run_detached
     try:
-        tray._TrayIcon.run_detached = lambda self, setup: None
+        pystray.Icon.run_detached = lambda self, setup: None
         controller.start()
     finally:
-        tray._TrayIcon.run_detached = original
+        pystray.Icon.run_detached = original
     icon = controller._icon
     try:
         assert icon.icon.size == (64, 64)
         items = [item for item in icon.menu if item is not pystray.Menu.SEPARATOR]
         labels = [item.text for item in items]
-        assert items[-2].enabled and items[-2].text.startswith("Version ")
+        assert labels == ["Open settings", "Saved terms", "Selection mode", "Exit TxtSense"]
+        assert items[0].default and all(item.enabled for item in items)
+        modes = list(items[2].submenu)
+        assert [item.text for item in modes] == ["Show buttons", "Auto-explain", "Shortcuts only"]
+        assert all(item.radio for item in modes) and sum(bool(item.checked) for item in modes) == 1
+        root = app.popup.root
+        icon.menu(icon)
+        app.popup._poll_queue()
+        wait_until(lambda: "settings" in root.children)
+        window = root.children["settings"]
+        items[0](icon)
+        wait_until(lambda: str(window.startup["state"]) == "normal")
+        assert root.children["settings"] is window
+        actions = {child.winfo_name(): child for child in controls(window)}
+        assert "updates" not in actions and "advanced" in actions
         notices = Path(sys.executable).parent / "Notices"
         for filename in ("00-READ-ME.txt", "NVIDIA-CUDA-12.4.txt", "Apache-2.0.txt", "Pillow.txt", "Python.txt"):
             assert (notices / filename).stat().st_size > 1000
-        log("Offline notices and tray entry OK")
-        assert labels[-1] == "Exit" and "Setup AI" in labels
-        assert "Saved Words && Explanations" in labels
-        assert any(text.startswith("Report AI response") for text in labels)
-        assert "Start with Windows" not in labels
-        modes = [item for item in items if item.radio]
-        assert len(modes) == 3 and sum(bool(item.checked) for item in modes) == 1
+        if config.APP_ROOT.parent.name.startswith(("TxtSense.LocalCheck_", "TxtSense.LocalTray_")):
+            def check_startup(enabled):
+                wait_until(lambda: str(window.startup["state"]) == "normal")
+                expected = store_startup.State.ENABLED if enabled else store_startup.State.DISABLED
+                assert store_startup.state() == expected and window.autostart.get() == enabled
+
+            check_startup(False)
+            original_notify = controller.notify
+            controller.notify = lambda *_: None
+            try:
+                window.startup.invoke()
+                check_startup(True)
+                # Keep the synthetic mode changes out of the fresh AI setup profile.
+                from src import main
+                save_config = main.update_user_config
+                try:
+                    main.update_user_config = lambda changes: None
+                    modes[1](icon)
+                    wait_until(lambda: window.mode.get() == "instant")
+                    assert "Auto-explain" in icon.title
+                    window.radios[2].invoke()
+                    assert modes[2].checked and "Shortcuts only" in icon.title
+                    modes[0](icon)
+                    wait_until(lambda: window.mode.get() == "float_button")
+                finally:
+                    main.update_user_config = save_config
+                log("Selection modes synchronized between Win32 menu, tooltip and Settings OK")
+            finally:
+                if store_startup.state() == store_startup.State.ENABLED:
+                    window.startup.invoke()
+                    check_startup(False)
+                controller.notify = original_notify
+            log("Windows startup off/on/off through the Settings checkbox OK")
+        window.select(1)
+        assert window.status["text"] == "Local AI is off"
+        window.select(2)
+        assert str(window.clear["state"]) == "disabled"
+        window.select(3)
+        actions["about"].invoke()
+        about = root.children["about"]
+        assert any(w.winfo_name() == "version" and w["text"] == f"Version {__version__}"
+                   for w in controls(about))
+        about.destroy()
+        actions["licenses"].invoke()
+        licenses = root.children["licenses"]
+        assert licenses.children["documents"].get() == "Overview"
+        licenses.destroy()
+        log("Settings, offline notices and Store version OK")
+        actions["report"].invoke()
+        actions["report"].invoke()
+        window.destroy()
         callbacks = []
         menu = icon._create_menu(icon.menu, callbacks)
         assert menu and callbacks
@@ -125,15 +189,7 @@ def run_checks(report: Path, model: str | None) -> None:
     assert config.STORE_PREVIEW and config.APP_ROOT == report.parent
     assert config.REGISTERED_INSTALL_FOLDER is None
     app = QuickMeaningApp(enable_tray=True, notify_on_start=False)
-    check_tray(app, log)
-    assert app.cache is not None and not app.config.ai_enabled
-    assert app.popup._saved_terms is not None
-    assert not app.tray and not app._ask_shortcut()
-    expected = lookup_definition("sunrise")
-    assert expected and "sun" in expected.lower()
-    log("Offline WordNet and isolated settings OK")
     popup = app.popup
-    popup._poll_queue()
 
     def wait_until(check, timeout=5):
         deadline = time.monotonic() + timeout
@@ -143,6 +199,49 @@ def run_checks(report: Path, model: str | None) -> None:
                 return
             time.sleep(0.01)
         raise TimeoutError("No expected UI event")
+
+    check_tray(app, log, wait_until)
+    assert app.cache is not None and not app.config.ai_enabled
+    assert app.popup._saved_terms is not None
+    assert not app.tray and not app._ask_shortcut()
+    expected = lookup_definition("sunrise")
+    assert expected and "sun" in expected.lower()
+    log("Offline WordNet and isolated settings OK")
+    root = popup.root
+    from src.report_ui import REPORT_ADDRESS
+    import tkinter as tk
+    calls = []
+    original = os.startfile
+    try:
+        os.startfile = lambda uri: calls.append(uri)
+        root.clipboard_clear = lambda: calls.append("clear")
+        root.clipboard_append = lambda value: calls.append(value)
+        root.update()
+        dialog = root.children["report"]
+        assert dialog.winfo_ismapped() and dialog.children["address"].get() == REPORT_ADDRESS
+        assert not calls
+        actions = dialog.children["actions"].children
+        actions["open"].invoke()
+        assert calls == [f"mailto:{REPORT_ADDRESS}?subject=TxtSense%20AI%20response"]
+        assert "No draft" in dialog.children["status"].cget("text")
+        def fail_open(uri):
+            raise OSError()
+        os.startfile = fail_open
+        actions["open"].invoke()
+        assert "Copy the address" in dialog.children["status"].cget("text")
+        actions["copy"].invoke()
+        assert calls[1:] == ["clear", REPORT_ADDRESS]
+        assert "copied" in dialog.children["status"].cget("text")
+        def busy():
+            raise tk.TclError()
+        root.clipboard_clear = busy
+        actions["copy"].invoke()
+        assert "Ctrl+C" in dialog.children["status"].cget("text")
+        dialog.destroy()
+        log("Report dialog opened once, no automatic mail, draft and copy actions plus failures OK (mocked I/O)")
+    finally:
+        os.startfile = original
+        del root.clipboard_clear, root.clipboard_append
 
     # A real Win32 EDIT control supplies the offsets. The private desktop
     # cannot be foreground, so substitute only the foreground/provider edges.
@@ -233,6 +332,25 @@ def run_checks(report: Path, model: str | None) -> None:
         popup._active.close_popup(animate=False)
         if model:
             check_inference(app, Path(model), log, wait_until)
+        if config.APP_ROOT.parent.name.startswith(("TxtSense.LocalCheck_", "TxtSense.LocalTray_")):
+            from src.settings_ui import show_settings
+            show_settings(app)
+            settings = root.children["settings"]
+            next(w for w in controls(settings) if w.winfo_name() == "advanced").invoke()
+            window = root.children["advanced"]
+            inputs = {child.winfo_name(): child for child in controls(window)}
+            assert "config" not in inputs
+            settings.destroy()
+            for key, value in (("hotkey", "Ctrl+Shift+J"), ("temperature", "0.25"),
+                               ("idle_unload_seconds", "125")):
+                inputs[key].delete(0, "end")
+                inputs[key].insert(0, value)
+            inputs["save"].invoke()
+            assert "advanced" not in popup.root.children
+            saved = config.load_config(prepare_environment=False)
+            assert saved.hotkey == "Ctrl+Shift+J" and saved.temperature == 0.25
+            assert saved.idle_unload_seconds == 125 and not saved.ai_enabled
+            log("Advanced Settings window, shortcut, generation and timeout save/reload OK")
         app.cache.put("storage probe", "preview model", "protected answer")
         assert app.cache.get("storage probe", "preview model") == "protected answer"
         for path in (app.config.cache_path, popup._saved_terms.path):
@@ -252,6 +370,7 @@ def check_inference(app, model, log, wait_until):
     from src import config
     from src.ai_setup import prepare_ai
     from src.gpu_check import detect_gpus, engine_backend
+    from src.settings_ui import show_settings
 
     assert not config.USER_CONFIG_FILE.exists()
     assert model.is_absolute() and model.is_file()
@@ -309,7 +428,15 @@ def check_inference(app, model, log, wait_until):
         assert list(filtered(neutral)) == neutral
         log(f"{label} streaming filter blocked split phrase and passed neutral Spanish OK")
         popup._active.close_popup(animate=False)
-        app.server.unload("preview check")
+        show_settings(app)
+        settings = popup.root.children["settings"]
+        settings.select(1)
+        assert settings.status["text"] == "Model loaded"
+        if device:
+            assert device.device in settings.processing_label["text"]
+        settings.unload.invoke()
+        wait_until(lambda: app._model_switch_status is None)
+        settings.destroy()
         assert not app.server.is_running()
         app._start_lookup(term, 150, 150)
         wait_until(lambda: popup._active and popup._active._current_term == term
@@ -318,11 +445,24 @@ def check_inference(app, model, log, wait_until):
         popup._active.close_popup(animate=False)
         log(f"{label} cached explanation without model restart OK")
         log(f"{label} external GGUF, settings, authenticated Explain, Ask, follow-up and unload OK")
-    app._disable_ai()
+    show_settings(app)
+    settings = popup.root.children["settings"]
+    settings.select(1)
+    settings.toggle.invoke()
+    wait_until(lambda: app._model_switch_status is None)
     assert not config.load_config(prepare_environment=False).ai_enabled
     assert not app._ask_shortcut()
     assert app.cache.count() > 0
-    app._clear_cache()
+    settings.select(2)
+    from tkinter import messagebox
+    confirm = messagebox.askyesno
+    try:
+        messagebox.askyesno = lambda *args, **kwargs: True
+        settings.clear.invoke()
+        assert str(settings.clear["state"]) == "disabled"
+    finally:
+        messagebox.askyesno = confirm
+        settings.destroy()
     assert app.cache.count() == 0 and popup._saved_terms.list()
 
 
@@ -330,6 +470,11 @@ def check_update(root: Path) -> int:
     from src.protected_storage import ProtectedCache, ProtectedTerms
     report = root / "update-check.txt"
     try:
+        if root.parent.name.startswith(("TxtSense.LocalCheck_", "TxtSense.LocalTray_")):
+            from src import config, store_startup
+            settings = config.load_config(prepare_environment=False)
+            assert settings.hotkey == "Ctrl+Shift+J" and settings.idle_unload_seconds == 125
+            assert store_startup.state() == store_startup.State.DISABLED
         cache = ProtectedCache(root / "data" / "cache.db")
         try:
             assert cache.get("storage probe", "preview model") == "protected answer"

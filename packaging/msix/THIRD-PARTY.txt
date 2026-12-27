@@ -1,6 +1,6 @@
 TxtSense for Windows  |  Third-party notices
 
-You can reopen this folder from the Version row of the TxtSense tray menu.
+Choose Settings > About > Third-party licenses to read these notices.
 These files are available offline. Each component keeps its own terms.
 The app's MIT license is in _internal/LICENSE in the installation folder.
 

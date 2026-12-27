@@ -19,7 +19,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.config import MODELS_DIR, RUNTIME_DIR, STORE_PREVIEW  # noqa: E402
-from src.gpu_check import BUNDLE, VERSION, detect_gpus, engine_backend  # noqa: E402
+from src.gpu_check import BUNDLE, VERSION, default_gpu, detect_gpus, engine_backend  # noqa: E402
 
 ENGINE_FILES = {
     "cpu": ("5d91f747a77f5418ba825ec7f6b7a51c31fdbada720a51ad6ba3c3982525fbef",),
@@ -128,6 +128,8 @@ def download_file(
     destination.parent.mkdir(parents=True, exist_ok=True)
 
     if destination.exists() and destination.stat().st_size > 0 and not force:
+        if expected_digest:
+            verify_archive(destination, expected_digest)
         size_mb = destination.stat().st_size / (1024 * 1024)
         print(f"[skip] Already exists: {destination.name} ({size_mb:.1f} MB)")
         return destination
@@ -220,8 +222,8 @@ def extract_zip_flat_into(zip_path: Path, target_dir: Path) -> None:
 def resolve_backend(requested: str) -> str:
     if requested != "auto":
         return requested
-    devices = detect_gpus()
-    return devices[0].backend if devices and not devices[0].integrated else "cpu"
+    gpu = default_gpu(detect_gpus())
+    return gpu.backend if gpu else "cpu"
 
 
 def download_llama_server(
@@ -321,7 +323,7 @@ def main() -> int:
         "--backend",
         choices=["auto", "cuda", "vulkan", "cpu"],
         default="auto",
-        help="Runtime backend to download (default: auto-detect GPU)",
+        help="Runtime backend to download (default: dedicated Vulkan GPU if available, otherwise CPU)",
     )
     parser.add_argument(
         "--force",

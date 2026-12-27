@@ -1,4 +1,5 @@
-param([string]$MakeAppx = "makeappx.exe", [string]$ModelPath, [switch]$CheckUpdate, [string]$CudaFixture, [switch]$CheckRelink)
+param([string]$MakeAppx = "makeappx.exe", [string]$ModelPath, [switch]$CheckUpdate, [string]$CudaFixture, [switch]$CheckRelink,
+      [string]$PackagePath = "dist/store/TxtSense-Preview-x64.msix")
 $ErrorActionPreference = "Stop"
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
@@ -10,21 +11,21 @@ try {
         $arguments += ' "' + $model + '"'
     }
     $name = "TxtSense.DictionaryPreview"
-    if (Get-AppxPackage -Name $name) { throw "Preview already registered. Leaving it untouched." }
+    # The manual trial may be running. Never register or remove its identity here.
     $folder = Join-Path $PWD (".cache/verify-" + [guid]::NewGuid().ToString("N"))
-    $package = Join-Path $PWD "dist/store/TxtSense-Preview-x64.msix"
+    $package = (Resolve-Path -LiteralPath $PackagePath).Path
     & $MakeAppx unpack /p $package /d $folder *> "$folder.log"
     if ($LASTEXITCODE) { throw "Unpack failed. Check $folder.log" }
     $manifest = Join-Path $folder "AppxManifest.xml"
     [xml]$metadata = Get-Content -Raw $manifest
     if ($metadata.Package.Identity.Name -ne $name -or
         $metadata.Package.Identity.Publisher -ne "CN=TxtSense Development") { throw "Unexpected preview identity" }
+    $name = if ($CheckRelink) { "TxtSense.LocalTray" } else { "TxtSense.LocalCheck" }
+    if (Get-AppxPackage -Name $name) { throw "Existing test registration. Leaving it untouched." }
+    $metadata.Package.Identity.Name = $name
+    $metadata.Package.Identity.Publisher = "CN=TxtSense Local Development"
+    $metadata.Save($manifest)
     if ($CheckRelink) {
-        $name = "TxtSense.LocalTray"
-        if (Get-AppxPackage -Name $name) { throw "Existing local tray build. Leaving it untouched." }
-        $metadata.Package.Identity.Name = $name
-        $metadata.Package.Identity.Publisher = "CN=TxtSense Local Development"
-        $metadata.Save($manifest)
         $source = Join-Path $folder "_internal\pystray\__init__.py"
         [IO.File]::AppendAllText($source, "`nTXTSENSE_RELINK_PROBE = True`n")
     }

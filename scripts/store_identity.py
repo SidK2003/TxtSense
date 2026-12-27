@@ -13,6 +13,15 @@ IDENTITIES = {
 def validate(data, target, version):
     root = ET.fromstring(data)
     identity = root.find("{*}Identity")
+    extensions = root.findall(".//{*}Extension[@Category='windows.startupTask']")
+    if len(extensions) != 1:
+        raise ValueError("Expected one startup task")
+    extension = extensions[0]
+    task = extension.find("{*}StartupTask")
+    if (extension.get("Executable") != "TxtSense.exe" or
+            extension.get("EntryPoint") != "Windows.FullTrustApplication" or
+            task is None or task.get("Enabled") != "false" or task.get("TaskId") != "TxtSenseStartup"):
+        raise ValueError("Invalid startup task or startup enabled by default")
     actual = (identity.get("Name"), identity.get("Publisher"),
               root.findtext("{*}Properties/{*}PublisherDisplayName"))
     if (actual != IDENTITIES[target] or identity.get("Version") != version

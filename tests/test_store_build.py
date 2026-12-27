@@ -72,57 +72,113 @@ class StoreBuildTests(unittest.TestCase):
 
     def test_cuda_terms_only_open_local_text(self):
         from unittest.mock import patch
-        from src.store_notices import open_notices
+        from src.store_notices import open_cuda_terms
         import sys
         with patch("os.startfile") as launch:
-            open_notices(cuda=True)
+            open_cuda_terms()
             launch.assert_called_once_with(str(Path(sys.executable).parent / "Notices" / "NVIDIA-CUDA-12.4.txt"))
 
-    def test_store_tray_actions_and_icon_states(self):
+    def test_store_default_model_and_saved_override(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from src import config, main, first_run
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            with (patch.object(main, "STORE_PREVIEW", True),
+                  patch.object(config, "STORE_PREVIEW", True),
+                  patch.object(config, "USER_CONFIG_FILE", path),
+                  patch.object(main, "load_config", side_effect=RuntimeError("stop after defaults")) as load):
+                with self.assertRaisesRegex(RuntimeError, "stop after defaults"):
+                    main.QuickMeaningApp()
+                defaults = load.call_args.kwargs["defaults"]
+                for saved in (None, "custom.gguf"):
+                    config.update_user_config({"model_path": saved} if saved else {}, config_file=path)
+                    cfg = config.load_config(defaults, prepare_environment=False)
+                    self.assertFalse(cfg.ai_enabled)
+                    self.assertEqual(cfg.model_path.name, saved or main.MODEL_PRESETS[first_run.RECOMMENDED_MODEL]["filename"])
+
+    def test_store_settings_use_only_managed_services(self):
         from unittest.mock import Mock, patch
-        from src import tray
-        state = ["float"]
-        select = lambda value: lambda: state.__setitem__(0, value)
-        actions = Mock()
-        controller = tray.TrayController(
-            lambda: state[0] != "paused", select("float"), select("instant"), select("paused"),
-            list, lambda: None, actions.device, lambda: Path("example.gguf"), lambda: True,
-            actions.unload, lambda: 512, lambda: 1, actions.clear, actions.settings, actions.exit,
-            is_instant_explain_enabled=lambda: state[0] == "instant",
-            on_open_saved_terms=actions.saved, on_setup_ai=actions.setup, on_language=actions.language,
-            on_disable_ai=actions.disable)
-        with (patch.object(tray, "STORE_PREVIEW", True), patch.object(tray, "_TrayIcon") as factory,
-              patch.object(tray, "prefer_dark_menus")):
-            controller.start()
-            menu = factory.call_args.kwargs["menu"]
-            icon = factory.return_value
-            items = {item.text: item for item in menu if item is not tray.pystray.Menu.SEPARATOR}
-            modes = [item for item in items.values() if item.radio]
-            self.assertEqual([item.text for item in modes], [
-                "Show Buttons on Text Selection", "Explain Automatically on Text Selection",
-                "Use Keyboard Shortcuts Only"])
-            images = set()
-            for active in (1, 2, 0):
-                modes[active](icon)
-                self.assertEqual([item.checked for item in modes], [i == active for i in range(3)])
-                images.add(icon.icon.tobytes())
-            self.assertEqual(len(images), 3)
-            self.assertIn("AI Processing Mode (CPU/GPU)", items)
-            self.assertNotIn("Start with Windows", items)
-            self.assertEqual(list(items)[-1], "Exit")
-            version = items[f"Version {tray.__version__}"]
-            self.assertTrue(version.enabled)
-            import sys
-            with patch("os.startfile") as launch:
-                version(icon)
-                launch.assert_called_once_with(str(Path(sys.executable).parent / "Notices"))
-            for label, callback in [("Setup AI", actions.setup), ("Disable AI", actions.disable),
-                                    ("Explanation Language (English)...", actions.language),
-                                    ("Unload Model Now", actions.unload),
-                                    ("Saved Words && Explanations", actions.saved),
-                                    ("Clear Cache (512 B)", actions.clear), ("Exit", actions.exit)]:
-                items[label](icon)
-                callback.assert_called_once()
+        from src import main, store_startup
+        app = main.QuickMeaningApp.__new__(main.QuickMeaningApp)
+        app.popup = Mock()
+        app._model_lock = Mock()
+        app.tray = Mock()
+        with (patch.object(main, "STORE_PREVIEW", True),
+              patch.object(store_startup, "enabled", return_value=True),
+              patch.object(store_startup, "toggle_message", return_value="Changed"),
+              patch.object(main, "is_autostart_enabled") as run_key,
+              patch.object(main, "set_autostart") as set_run_key,
+              patch("src.store_settings.show_settings") as advanced,
+              patch("os.startfile") as launch, patch("src.updates.check_updates") as updates):
+            self.assertTrue(app.autostart_enabled())
+            app._toggle_autostart()
+            app.tray.notify.assert_called_once_with("Changed")
+            app._open_user_settings()
+            advanced.assert_called_once_with(app.popup.root, app._model_lock)
+            app._check_updates()
+            for external in (updates, launch, run_key, set_run_key):
+                external.assert_not_called()
+
+    def test_store_preferences_round_trip_and_managed_server(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from src import config, store_settings
+        with TemporaryDirectory() as directory, patch.object(config, "STORE_PREVIEW", True):
+            path = Path(directory) / "config.json"
+            config.update_user_config({"host": "remote", "port": 99, "server_exe": "fake.exe",
+                                       "explanation_language": "de", "ai_enabled": False}, config_file=path)
+            edits = store_settings.preferences({
+                "hotkey": "Ctrl+Shift+J", "ask_hotkey": "Ctrl+Alt+K", "selection_toggle_hotkey": "",
+                "excluded_processes": ["Example.exe", "example.EXE"], "cache_enabled": False,
+                "temperature": "0.35", "idle_unload_seconds": "0", "max_tokens": "512",
+                "follow_up_max_tokens": "450", "context_size": "8192", "float_button_timeout_ms": "5000",
+                "tray_notifications": False, "require_ibeam_cursor": False,
+                "server_exe": "ignored", "host": "ignored", "port": "123", "ai_enabled": True,
+            }, strict=True)
+            self.assertFalse(set(edits) & {"server_exe", "host", "port", "ai_enabled"})
+            config.update_user_config(edits, config_file=path)
+            with patch.object(config, "USER_CONFIG_FILE", path):
+                restored = config.load_config(prepare_environment=False)
+            self.assertEqual((restored.host, restored.port), ("127.0.0.1", 8765))
+            self.assertEqual(restored.server_exe, config.RUNTIME_DIR / "cpu" / "llama-server.exe")
+            self.assertFalse(restored.ai_enabled)
+            self.assertEqual(restored.explanation_language, "de")
+            self.assertEqual(restored.excluded_processes, ("example.exe",))
+            self.assertEqual(restored.temperature, 0.35)
+            self.assertEqual(restored.idle_unload_seconds, 0)
+            for key, value in edits.items():
+                if key != "excluded_processes":
+                    self.assertEqual(getattr(restored, key), value)
+
+    def test_invalid_settings_cannot_break_launch(self):
+        from src.store_settings import preferences
+        for key, value in [("hotkey", "Ctrl+Alt+Space"), ("ask_hotkey", "Control+Shift+Space"),
+                           ("hotkey", "A"), ("hotkey", "Ctrl+A+B"), ("hotkey", "Ctrl+"),
+                           ("hotkey", None), ("max_tokens", -1), ("context_size", "1.5"),
+                           ("temperature", "NaN"), ("excluded_processes", ["C:/example.exe"]),
+                           ("excluded_processes", "oops"), ("float_button_timeout_ms", 499)]:
+            with self.subTest(key=key, value=value):
+                with self.assertRaises(ValueError):
+                    preferences({key: value}, strict=True)
+                data = preferences({key: value, "idle_unload_seconds": 120})
+                self.assertNotIn(key, data)
+                self.assertEqual(data["idle_unload_seconds"], 120)
+
+    def test_startup_respects_user_and_policy(self):
+        from unittest.mock import patch
+        from src import store_startup as startup
+        for state, expected, message in [
+            (startup.State.USER_DISABLED, False, "Windows Settings"),
+            (startup.State.POLICY_DISABLED, False, "organization"),
+            (startup.State.POLICY_ENABLED, True, "organization"),
+        ]:
+            with patch.object(startup, "_state", return_value=state), patch.object(startup, "state", return_value=state):
+                self.assertEqual(startup.enabled(), expected)
+                self.assertIn(message, startup.toggle_message())
+        with patch.object(startup, "state", side_effect=OSError):
+            self.assertFalse(startup.enabled())
+            self.assertIn("Windows Settings", startup.toggle_message())
 
     def test_standard_and_venv_sources(self):
         self.assertEqual(python_origin(self.base/"DLLs"/"tk.dll", self.venv, self.base), "CPython")

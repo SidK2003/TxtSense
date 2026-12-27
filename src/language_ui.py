@@ -1,13 +1,13 @@
 """Search the bundled list by code, English name or native name."""
 
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 from typing import Callable
 
 from .languages import LANGUAGES
 from .ui_style import (
-    ACTION_FONT, BG_BUTTON, BG_BUTTON_HOVER, BG_CARD, BG_SELECTION, BRASS, FIELD_EDGE, FOCUS_RING, FONT_FAMILY,
-    HINT_FONT, SEMIBOLD, TEXT_MUTED, TEXT_PRIMARY, add_vertical_scrollbar,
+    BG_BUTTON, BG_CARD, BG_SELECTION, BRASS, FIELD_EDGE, FOCUS_RING, FONT_FAMILY,
+    HINT_FONT, SEMIBOLD, TEXT_MUTED, TEXT_PRIMARY, add_vertical_scrollbar, dialog_style,
 )
 
 
@@ -76,11 +76,11 @@ def choose_language(root: tk.Tk, current: str, save: Callable[[str], None]) -> N
 
     actions = tk.Frame(win, bg=BG_CARD)
     actions.pack(fill="x", pady=(12, 0))
-    button_style = dict(fg=TEXT_PRIMARY, font=ACTION_FONT, width=10, activebackground=BG_BUTTON_HOVER,
-                        activeforeground=TEXT_PRIMARY, highlightcolor=FOCUS_RING, highlightbackground=BG_CARD)
-    apply = tk.Button(actions, text="Save", command=confirm, bg=BG_SELECTION, **button_style)
+    apply = ttk.Button(actions, text="Save", command=confirm, width=10,
+                       style=dialog_style(actions, "Primary"), padding=4)
     apply.pack(side="right")
-    tk.Button(actions, text="Cancel", command=win.destroy, bg=BG_BUTTON, **button_style).pack(side="right", padx=8)
+    ttk.Button(actions, text="Cancel", command=win.destroy, width=10,
+               style=dialog_style(actions, "Action"), padding=4).pack(side="right", padx=8)
     query.trace_add("write", refresh)
     for widget in (search, choices):
         widget.bind("<Up>", move)
