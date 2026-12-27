@@ -7,8 +7,7 @@ Run this file via:
 Phase 3 adds daily-driver polish:
 - Local SQLite definition cache (`data/cache.db`) for < 5 ms repeat lookups
   (without waking llama-server or using VRAM on cache hits!)
-- Windows system tray icon with Pause/Resume, Manual Unload VRAM, CPU vs GPU
-  toggle, Cache Clear, Settings opener, and clean Exit
+- Native tray quick actions and a single Settings window
 - Single-instance lock (`Local\\QuickMeaningFinder_SingleInstance`)
 - Offline dictionary lookup and a Retry with AI button for a fresh explanation
 """
@@ -45,6 +44,7 @@ from dataclasses import replace
 import os
 from pathlib import Path
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -55,7 +55,6 @@ from scripts.download_llm import MODEL_PRESETS
 from .branding import APP_NAME, LEGACY_NAME
 from .ai_setup import prepare_ai, select_engine
 from .autostart import is_autostart_enabled, set_autostart
-from .cache_db import DefinitionCache
 from .capture import (
     SelectionRequest, capture_selected_text, get_cursor_pos, is_meaningful_selection,
     selection_request, wait_for_copy_cleanup,
@@ -76,24 +75,25 @@ from .config import (
 from .dictionary import lookup_definition
 from . import diagnostics
 from .gpu_check import GPU, detect_gpus, engine_backend, list_devices, match_gpu, preferred_gpu
-from .languages import language_name
 from .language_ui import choose_language
 from .hotkey import GlobalHotkeyListener, parse_hotkey
+from . import store_safety as safety
 from .llm_client import (
     prompt_key, FollowUpHistory, LlamaClient, ReplyTruncated, SelectionTooLong, app_status_reply,
 )
 from .llm_server import LlamaServerManager
 from .mouse_hook import MouseSelectionMonitor
 from .popup_ui import MeaningPopupManager
-from .saved_terms import SavedTermsStore
+from .protected_storage import ProtectedCache, ProtectedTerms
 from .single_instance import ShutdownSignal, SingleInstanceLock
 from .tray import TrayController
+from .settings_ui import show_settings, refresh_settings
 
 
 class QuickMeaningApp:
     """Connects capture hooks, SQLite cache, local LLM server, popup UI, and tray."""
 
-    def __init__(self, enable_tray: bool = True, notify_on_start: bool = True) -> None:
+    def __init__(self, enable_tray: bool = True) -> None:
         self.config = load_config(
             defaults={
                 "idle_unload_seconds": IDLE_UNLOAD_SECONDS,
@@ -109,7 +109,6 @@ class QuickMeaningApp:
             }
         )
         self._enable_tray = enable_tray
-        self._notify_on_start = notify_on_start
         self._auto_float_enabled = self.config.auto_float_button
         self._instant_explain_enabled = self.config.instant_explain_mode
 
@@ -118,11 +117,26 @@ class QuickMeaningApp:
         if self.config.ai_enabled:
             self._restore_processing_mode()
 
-        self.cache = (
-            DefinitionCache(self.config.cache_path)
-            if self.config.cache_enabled
-            else None
-        )
+        self._storage_warning = False
+        self.cache = None
+        if self.config.cache_enabled or self.config.cache_path.is_file():
+            try:
+                cache = ProtectedCache(self.config.cache_path)
+                if self.config.cache_enabled:
+                    self.cache = cache
+                else:
+                    cache.close()  # Protect pre-upgrade data even with caching off.
+            except (OSError, sqlite3.Error):
+                self._storage_warning = True
+                print("Protected cache unavailable. Continuing without caching.")
+        saved_terms = ProtectedTerms(DATA_DIR / "saved_terms.db")
+        if saved_terms.path.is_file():
+            try:
+                saved_terms.prepare()
+            except (OSError, sqlite3.Error):
+                # Retry on access. Dictionary lookups must still work.
+                self._storage_warning = True
+                print("Could not prepare protected Saved Terms.")
         self.tray: TrayController | None = None
         self.server = LlamaServerManager(
             self.config,
@@ -151,7 +165,7 @@ class QuickMeaningApp:
             ai_action=self._ai_action,
             ai_miss_message=self._ai_miss_message,
             on_follow_up=self._handle_follow_up,
-            saved_terms=SavedTermsStore(DATA_DIR / "saved_terms.db"),
+            saved_terms=saved_terms,
             float_timeout_ms=self.config.float_button_timeout_ms,
         )
         self.hotkey_listener = GlobalHotkeyListener(
@@ -171,37 +185,12 @@ class QuickMeaningApp:
 
         if self._enable_tray:
             self.tray = TrayController(
-                is_auto_float_enabled=lambda: self._auto_float_enabled,
-                on_select_float_button=lambda: self._set_selection_mode("float_button"),
-                on_select_instant_explain=lambda: self._set_selection_mode("instant"),
-                on_select_paused=lambda: self._set_selection_mode("paused"),
-                get_gpus=lambda: self._gpus,
-                get_selected_gpu=self._selected_gpu,
-                on_select_mode=self._switch_mode,
-                get_model_path=lambda: self.config.model_path,
-                get_known_models=lambda: self.config.known_models,
-                get_manual_models=lambda: self.config.manual_models,
-                on_add_model=lambda: self._request_ai_setup(add_model=True),
-                is_model_loaded=self.server.is_running,
-                on_unload_vram=lambda: self.server.unload("tray manual unload"),
-                get_cache_size=lambda: self.cache.size_bytes() if self.cache else 0,
-                get_cache_count=lambda: self.cache.count() if self.cache else 0,
-                on_clear_cache=self._clear_cache,
-                on_open_settings=self._open_user_settings,
+                get_mode=self.selection_mode,
+                select_mode=self._set_selection_mode,
+                ai_status=self._tray_ai_status,
+                open_settings=lambda: self.popup.post_callback(lambda: show_settings(self)),
+                open_saved_terms=self.popup.post_open_saved_terms,
                 on_exit=self.shutdown,
-                get_language=lambda: language_name(self.config.explanation_language),
-                on_language=lambda: self.popup.post_callback(self._choose_language),
-                on_check_updates=self._check_updates,
-                ai_action=self._ai_action,
-                ai_enabled=lambda: self.config.ai_enabled,
-                on_setup_ai=self._request_ai_setup,
-                on_disable_ai=self._disable_ai,
-                is_autostart_enabled=is_autostart_enabled,
-                on_toggle_autostart=self._toggle_autostart,
-                is_instant_explain_enabled=lambda: self._instant_explain_enabled,
-                on_select_model=self._switch_model,
-                get_model_switch_status=lambda: self._model_switch_status,
-                on_open_saved_terms=self.popup.post_open_saved_terms,
             )
 
     def start(self, test_term: str | None = None) -> None:
@@ -248,12 +237,10 @@ class QuickMeaningApp:
         print("  System Tray       : Right-click tray icon for controls & exit.")
         print("=" * 64)
 
-        if (
-            self.tray is not None
-            and self.config.tray_notifications
-            and self._notify_on_start
-        ):
-            self.tray.notify(self._build_startup_notification())
+        # Keep normal launches silent. A failed data migration still needs attention.
+        if self._storage_warning and self.tray is not None and self.config.tray_notifications:
+            self.tray.notify("Could not protect some local data. Older entries may still be "
+                             "unencrypted. Restart TxtSense to retry.")
 
         if test_term:
             x, y = get_cursor_pos()
@@ -302,30 +289,6 @@ class QuickMeaningApp:
 
         threading.Thread(target=check_updates, args=(self.popup,), daemon=True).start()
 
-    def _build_startup_notification(self) -> str:
-        """Build a clear first-launch / startup tray toast message."""
-        toggle = self.config.selection_toggle_hotkey
-        if toggle and not self.hotkey_listener.additional_registered:
-            return f"{toggle} is unavailable. Switch modes in the tray or change selection_toggle_hotkey in Advanced Settings."
-        if not self.config.ai_enabled:
-            return f"Dictionary ready ({self.config.hotkey}). Set up AI anytime from the tray."
-        if self._ai_action():
-            return "Dictionary ready. Open Setup AI from the tray to restore local AI."
-        if self._gpu_fallback_notice:
-            return (
-                f"{self._gpu_fallback_notice}. "
-                f"Ready in system tray ({self.config.hotkey})."
-            )
-        if self.config.gpu_layers > 0:
-            gpu_label = self.config.gpu_name
-            if self.config.idle_unload_seconds > 0:
-                return (
-                    f"GPU - {gpu_label}. The model unloads after "
-                    f"{self.config.idle_unload_seconds} seconds of inactivity."
-                )
-            return f"Ready in system tray — GPU selected ({gpu_label})."
-        return f"Ready in system tray — running in CPU mode ({self.config.hotkey})."
-
     def _on_idle_unload(self, idle_elapsed: float) -> None:
         if self.tray is not None and self.config.tray_notifications:
             target = "GPU VRAM" if self.config.gpu_layers > 0 else "memory"
@@ -333,9 +296,24 @@ class QuickMeaningApp:
                 f"Model unloaded after {int(idle_elapsed)}s idle to free {target}."
             )
 
+    def selection_mode(self) -> str:
+        if not self._auto_float_enabled:
+            return "paused"
+        return "instant" if self._instant_explain_enabled else "float_button"
+
+    def _tray_ai_status(self) -> str:
+        if self._model_switch_status:
+            return "AI busy"
+        if not self.config.ai_enabled:
+            return "AI off"
+        if self._ai_action():
+            return "AI needs setup"
+        return "Model loaded" if self.server.is_running() else "Model unloaded"
+
     def _refresh_tray(self) -> None:
         if self.tray is not None:
             self.tray.refresh()
+            self.popup.post_callback(lambda: refresh_settings(self.popup.root))
 
     def _set_selection_mode(self, mode: str) -> None:
         """Switch between 'float_button', 'instant', and 'paused' selection modes."""
@@ -369,10 +347,14 @@ class QuickMeaningApp:
         self._dismiss_capture()
         self.config.auto_float_button = self._auto_float_enabled
         self.config.instant_explain_mode = self._instant_explain_enabled
-        if USER_CONFIG_FILE.exists():
+        try:
             with self._model_lock:
                 update_user_config({"auto_float_button": self._auto_float_enabled,
                                     "instant_explain_mode": self._instant_explain_enabled})
+        except (OSError, ValueError):
+            if self.tray is not None:
+                self.tray.notify("Could not save the selection mode. It will apply until you exit.")
+        self._refresh_tray()
 
     def _selection_shortcut(self) -> tuple[str, Callable[[], None]] | None:
         key = self.config.selection_toggle_hotkey
@@ -396,7 +378,6 @@ class QuickMeaningApp:
     def _toggle_selection_buttons(self) -> None:
         # Either mouse mode pauses immediately. Resume with buttons, never Instant Explain.
         self._set_selection_mode("paused" if self._auto_float_enabled else "float_button")
-        self._refresh_tray()
 
     def _ai_action(self) -> str | None:
         """Return the recovery action for the popup and tray, or None when ready."""
@@ -475,8 +456,36 @@ class QuickMeaningApp:
         self._refresh_tray()
 
     def _disable_ai(self) -> None:
-        if self._model_switch_status is None:
-            self._apply_ai(replace(self.config, ai_enabled=False, gpu_layers=0))
+        self._run_model_action("Disabling AI…", lambda: self._apply_ai(
+            replace(self.config, ai_enabled=False, gpu_layers=0),
+        ))
+
+    def unload_model(self) -> None:
+        def unload():
+            # A manual unload must also wait for in-flight answers and Ask warm-up.
+            with self._generation_lock:
+                self.server.unload("manual")
+
+        self._run_model_action("Unloading model…", unload)
+
+    def _run_model_action(self, status: str, action: Callable[[], None]) -> None:
+        with self._shutdown_lock:
+            if self._is_shutting_down or self._model_switch_status:
+                return
+            self._model_switch_status = status
+        self._refresh_tray()
+
+        def run():
+            try:
+                action()
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                if self.tray is not None:
+                    self.tray.notify("Could not change local AI settings. Please try again.")
+            finally:
+                self._model_switch_status = None
+                self._refresh_tray()
+
+        threading.Thread(target=run, name="ModelAction").start()
 
     def _restore_processing_mode(self) -> None:
         server = self.config.server_exe
@@ -486,6 +495,13 @@ class QuickMeaningApp:
             return
 
         gpu = preferred_gpu(self.config, self._gpus)
+        if gpu and gpu.backend == "cuda" and server.parent in (
+            APP_ROOT / "runtime" / "llama" / "cuda", APP_ROOT / "runtime" / "llama",
+        ):
+            from . import store_cuda
+            if not store_cuda.ready(server.parent):
+                self._use_cpu_fallback()
+                return
         if gpu and server.is_file() and engine_backend(server) == gpu.backend:
             try:
                 actual = match_gpu(list_devices(server), gpu.name, gpu.device)
@@ -511,7 +527,7 @@ class QuickMeaningApp:
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
             print(f"Could not restore CPU engine: {error}")
             self.config.server_exe = APP_ROOT / "runtime" / "llama" / "cpu" / "llama-server.exe"
-            self._gpu_fallback_notice = "Open Setup AI to restore the CPU engine"
+            self._gpu_fallback_notice = "Set up AI to restore the CPU engine"
 
     def _switch_mode(self, gpu: GPU | None) -> None:
         if self._ai_action() or self._model_switch_status:
@@ -519,8 +535,8 @@ class QuickMeaningApp:
         if gpu == self._selected_gpu() and not self._gpu_fallback_notice:
             return
         if gpu and gpu.backend == "cuda":
-            runtime = APP_ROOT / "runtime" / "llama"
-            if not any((folder / "ggml-cuda.dll").is_file() for folder in (runtime / "cuda", runtime)):
+            from . import store_cuda
+            if not store_cuda.installed(APP_ROOT):
                 self._request_ai_setup(enable_gpu=gpu)
                 return
         self._start_switch(self.config.model_path, gpu, mode_only=True)
@@ -543,12 +559,7 @@ class QuickMeaningApp:
             else:
                 self.tray.notify("Windows Auto-Start disabled.")
 
-    def _clear_cache(self) -> None:
-        if self.cache is not None:
-            removed = self.cache.clear()
-            print(f"[cache] Cleared {removed} cached definitions.")
-
-    def _open_user_settings(self) -> None:
+    def _open_config_file(self) -> None:
         if not USER_CONFIG_FILE.exists():
             with self._model_lock:
                 save_user_config(self.config)
@@ -592,8 +603,8 @@ class QuickMeaningApp:
             if not self._is_shutting_down:
                 print(f"[model] Could not switch to {model_path}: {error}")
                 if self.tray is not None:
-                    self.tray.notify("Could not change processing mode. Check Setup AI." if mode_only
-                                     else f"Could not load {model_path.name}. Check the file in Setup AI.")
+                    self.tray.notify("Could not change processing mode. Check Settings → Local AI." if mode_only
+                                     else f"Could not load {model_path.name}. Check the file in Settings → Local AI.")
         finally:
             self._model_switch_status = None
             self._refresh_tray()
@@ -817,7 +828,7 @@ class QuickMeaningApp:
                 cached = self.cache.get(term, cache_key)
                 if cancel_event.is_set():
                     return
-                if cached:
+                if cached and not safety.flagged(cached):
                     # Update only our old built-in status message, never user or model text.
                     if status_reply and cached == status_reply.replace(APP_NAME, LEGACY_NAME):
                         cached = status_reply
@@ -888,36 +899,35 @@ class QuickMeaningApp:
                     self._refresh_tray()
                 self.popup.post_done(req_id, source=source)
 
+        except safety.AnswerWithheld:
+            if not cancel_event.is_set():
+                self.popup.post_error(req_id, "TxtSense stopped this answer because it matched "
+                                      "a safety filter. Try rephrasing your question.")
+                self.popup.post_status(req_id, "Answer withheld")
         except ReplyTruncated:
             if not cancel_event.is_set():
-                partial = "".join(collected).strip()
                 message = "Incomplete answer. The AI reached its reply limit."
-                if partial:
-                    message += f"\n\n{partial}"
                 self.popup.post_error(req_id, message)
                 self.popup.post_status(req_id, "Incomplete answer")
         except SelectionTooLong as err:
             if not cancel_event.is_set():
                 self.popup.post_error(req_id, str(err))
-        except Exception as err:
+        except Exception:
             if not cancel_event.is_set():
-                action = "answer the question" if follow_up is not None else "generate an explanation"
-                self.popup.post_error(req_id, f"Could not {action}:\n{err}")
+                self.popup.post_error(req_id, "Local AI could not complete this request. Check your model and try again.")
 
 
-def _ensure_stdio_for_background(log_path: Path) -> None:
-    """Redirect None stdout/stderr (when launched via pythonw.exe) to data/app.log."""
-    if sys.stdout is not None and sys.stderr is not None:
-        return
-    try:
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        log_file = open(log_path, "w", encoding="utf-8", errors="replace", buffering=1)
-        if sys.stdout is None:
-            sys.stdout = log_file
-        if sys.stderr is None:
-            sys.stderr = log_file
-    except OSError:
-        pass
+def _prepare_background_logs(data: Path) -> None:
+    """Discard background output and clean up old or interrupted sessions."""
+    for name in ("app.log", "llama-server.log", "ai-setup.log"):
+        try:
+            (data / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 
 def _launch_process(command: list[str], folder: Path) -> None:
@@ -950,7 +960,7 @@ def main() -> int:
     parser.add_argument(
         "--no-notify",
         action="store_true",
-        help="Suppress the startup tray notification",
+        help="Suppress the already-running message",
     )
     args = parser.parse_args()
 
@@ -995,7 +1005,7 @@ def main() -> int:
 
     atexit.register(instance_lock.release)
     if not needs_setup:
-        _ensure_stdio_for_background(cfg_preview.app_log_path)
+        _prepare_background_logs(DATA_DIR)
 
     if REGISTERED_INSTALL_FOLDER is not None and has_saved_settings:
         from .install_location import UNINSTALLER_NAME, install_executable
@@ -1020,10 +1030,7 @@ def main() -> int:
     shutdown_signal = ShutdownSignal()
     shutdown_signal.create()
 
-    app = QuickMeaningApp(
-        enable_tray=not args.no_tray,
-        notify_on_start=not args.no_notify and not args.autostart,
-    )
+    app = QuickMeaningApp(enable_tray=not args.no_tray)
 
     def _watch_shutdown_event() -> None:
         if shutdown_signal.wait_for_signal():

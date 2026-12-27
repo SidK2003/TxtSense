@@ -58,12 +58,11 @@ class AppConfig:
     server_exe: Path = RUNTIME_DIR / "llama-server.exe"
     model_path: Path = MODELS_DIR / "Qwen3.5-2B-Q4_K_M.gguf"
     log_path: Path = DATA_DIR / "llama-server.log"
-    app_log_path: Path = DATA_DIR / "app.log"
     cache_path: Path = DATA_DIR / "cache.db"
     pid_path: Path = DATA_DIR / "app.pid"
 
     host: str = "127.0.0.1"
-    port: int = 8765
+    port: int = 0  # Assigned by Windows for each local engine launch.
 
     # A zero layer count selects the independent CPU engine.
     gpu_name: str = ""
@@ -109,6 +108,11 @@ class AppConfig:
             "keepassxc.exe",
         )
     )
+
+    session_key: str = field(default="", repr=False, compare=False)
+
+    def auth_headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.session_key}"} if self.session_key else {}
 
     def has_model(self) -> bool:
         return is_gguf(self.model_path)
@@ -162,13 +166,19 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
         with open(USER_CONFIG_FILE, "r", encoding="utf-8") as f:
             saved = json.load(f)
         _rename_instant_mode_setting(saved)
-        merged_data.update(saved)
+        # Apply the same validation as Advanced settings without filtering out
+        # standalone options such as a custom engine path or enable_thinking.
+        from .store_settings import FLAGS, LIMITS, SHORTCUTS, preferences
+        managed = {*FLAGS, *LIMITS, *SHORTCUTS, "excluded_processes"}
+        merged_data.update({k: v for k, v in saved.items() if k not in managed})
+        checked = preferences(saved)
+        merged_data.update({k: v for k, v in checked.items() if k in saved})
 
     if "server_exe" in merged_data:
         cfg.server_exe = _resolve_app_path(str(merged_data["server_exe"]))
     elif not IS_FROZEN and not cfg.server_exe.is_file():
         # The standalone download script also installs engines side by side.
-        for backend in ("cuda", "vulkan", "cpu"):
+        for backend in ("vulkan", "cpu", "cuda"):
             server = RUNTIME_DIR / backend / "llama-server.exe"
             if server.is_file():
                 cfg.server_exe = server
@@ -176,10 +186,7 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
                 break
     if "model_path" in merged_data:
         cfg.model_path = _resolve_app_path(str(merged_data["model_path"]))
-    if "host" in merged_data:
-        cfg.host = str(merged_data["host"])
-    if "port" in merged_data:
-        cfg.port = int(merged_data["port"])
+    # Ignore legacy host and port preferences. The engine always runs locally.
     if "gpu_layers" in merged_data:
         cfg.gpu_layers = int(merged_data["gpu_layers"])
     cfg.gpu_name = str(merged_data.get("gpu_name", ""))
@@ -252,8 +259,6 @@ def save_user_config(cfg: AppConfig, *, root: Path = APP_ROOT) -> Path:
     payload = {
         **ai_preferences(cfg, root),
         **({"installed_version": __version__} if IS_FROZEN else {}),
-        "host": cfg.host,
-        "port": cfg.port,
         "context_size": cfg.context_size,
         "explanation_language": cfg.explanation_language,
         "idle_unload_seconds": cfg.idle_unload_seconds,

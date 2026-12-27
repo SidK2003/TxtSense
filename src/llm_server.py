@@ -13,6 +13,8 @@ from contextlib import contextmanager
 import http.client
 import os
 import re
+import secrets
+import socket
 import subprocess
 import sys
 import threading
@@ -95,6 +97,17 @@ class LlamaServerManager:
             if conn is not None:
                 conn.close()
 
+    def _requires_key(self) -> bool:
+        # EXE upgrades can reuse older engines. Verify enforcement before sending any text.
+        conn = http.client.HTTPConnection(self.config.host, self.config.port, timeout=3.0)
+        try:
+            conn.request("POST", "/v1/chat/completions", b"{}", {"Content-Type": "application/json"})
+            return conn.getresponse().status == 401
+        except (OSError, http.client.HTTPException):
+            return False
+        finally:
+            conn.close()
+
     def ensure_running(
         self,
         status_callback: Callable[[str], None] | None = None,
@@ -138,6 +151,9 @@ class LlamaServerManager:
                     self._terminate_process_locked()
                     raise RuntimeError(f"Local AI stopped during startup (code {code}).")
                 if self.is_healthy(timeout=0.8):
+                    if not self._requires_key():
+                        self._terminate_process_locked()
+                        raise RuntimeError("Local AI authentication failed. Update the local engine.")
                     if self.config.gpu_layers > 0 and self.config.gpu_device:
                         with self.config.log_path.open(encoding="utf-8", errors="replace") as stream:
                             log = stream.read(1024 * 1024)
@@ -154,8 +170,7 @@ class LlamaServerManager:
             record_failure(self.config, "timeout")
             self._terminate_process_locked()
             raise TimeoutError(
-                f"llama-server did not become healthy within {timeout:.0f}s. "
-                f"Check log: {self.config.log_path}"
+                f"Local AI did not start within {timeout:.0f}s. Try a smaller model or CPU mode."
             )
 
     @contextmanager
@@ -206,6 +221,12 @@ class LlamaServerManager:
         self.config.log_path.parent.mkdir(parents=True, exist_ok=True)
         self._log_file = open(self.config.log_path, "w", encoding="utf-8", errors="replace")
 
+        self.config.host = "127.0.0.1"
+        with socket.socket() as sock:
+            sock.bind((self.config.host, 0))
+            self.config.port = sock.getsockname()[1]
+        self.config.session_key = secrets.token_hex(32)
+
         # Keep flags lean: single slot (-np 1), configurable context,
         # prompt caching on, web UI off, and reasoning/thinking disabled by default.
         cmd = [
@@ -224,11 +245,13 @@ class LlamaServerManager:
         ]
         # CREATE_NO_WINDOW prevents a black console window from flashing on Windows.
         creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-        env = None
+        # Use a fresh key for each launch, outside the command line and settings.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("LLAMA_")}
+        env["LLAMA_API_KEY"] = self.config.session_key
         if self.config.gpu_layers == 0:
             # Zero GPU layers alone still allows CUDA initialization and compute.
             cmd.extend(["--device", "none"])
-            env = {**os.environ, "CUDA_VISIBLE_DEVICES": "-1"}
+            env["CUDA_VISIBLE_DEVICES"] = "-1"
         elif self.config.gpu_device:
             # Level 4 includes the offloaded layer count and per-device buffers.
             cmd.extend(["--device", self.config.gpu_device, "-lv", "4"])
@@ -289,6 +312,12 @@ class LlamaServerManager:
             except OSError:
                 pass
             self._log_file = None
+            try:
+                self.config.log_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        self.config.session_key = ""
+        self.config.port = 0
 
     def _watchdog_loop(self) -> None:
         """Periodically check if llama-server has been idle longer than the timer."""

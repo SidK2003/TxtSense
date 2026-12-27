@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 import subprocess
 import unittest
+from uuid import uuid4
 from unittest.mock import patch
 
 
@@ -38,6 +39,15 @@ def isolate():
     # Let Windows name the station for this logon session. CWF_CREATE_ONLY
     # prevents the harness from joining an already-existing station.
     station = create_station(None, 1, 0x02000000, None)
+    if not station and ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        # An interactive session may already own the system-generated name.
+        # Windows requires administrator rights for an explicit station name.
+        # Never attach to an existing station, even on a retry.
+        station = create_station(f"TxtSenseClipboard{uuid4().hex}", 1, 0x02000000, None)
+        if not station:
+            print("Session station already exists (183). Private station creation failed",
+                  ctypes.get_last_error(), "Windows requires elevation for a unique station name.")
+            sys.exit(77)
     if not station:
         print("Cannot create a private window station", ctypes.get_last_error())
         sys.exit(77)

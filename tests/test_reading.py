@@ -242,6 +242,186 @@ def check_popup_motion(manager):
                 assert not win.winfo_exists()
 
 
+def check_store_dialogs(root):
+    import threading
+    from src import store_settings, report_ui, store_dialog
+
+    for contrast in (False, True):
+        with (
+            patch.object(store_dialog, "high_contrast_enabled", return_value=contrast),
+            patch.object(store_settings.config, "load_config", return_value=store_settings.config.AppConfig()),
+            patch.object(store_settings.config, "update_user_config") as write,
+        ):
+            report_ui.show_report(root, "support@example.com", lambda: None)
+            report = root.children["report"]
+            store_settings.show_settings(root, threading.Lock())
+            window = root.children["advanced"]
+            root.update()
+            actions = window.children["actions"].children
+            attrs = ("background", "font", "padx", "pady") if contrast else ("style", "padding")
+            for attr in attrs:
+                assert str(actions["save"][attr]) == str(report.children["actions"].children["open"][attr])
+            report.destroy()
+            size = window.winfo_width(), window.winfo_height()
+            for index in (1, 2, 3, 0):
+                window.children["tabs"].children[f"tab{index}"].invoke()
+                root.update()
+                assert size == (window.winfo_width(), window.winfo_height())
+                pages = [page for child in window.winfo_children() for page in child.winfo_children()
+                         if page.winfo_name().startswith("page") and page.winfo_ismapped()]
+                assert [page.winfo_name() for page in pages] == [f"page{index}"]
+                assert pages[0].winfo_height() >= pages[0].winfo_reqheight()
+            actions["restore"].invoke()
+            actions["cancel"].invoke()
+            write.assert_not_called()
+            store_settings.show_settings(root, threading.Lock())
+            window = root.children["advanced"]
+            store_settings.show_settings(root, threading.Lock())
+            assert root.children["advanced"] is window
+            window.children["actions"].children["save"].invoke()
+            write.assert_called_once()
+            assert write.call_args.args[0]["idle_unload_seconds"] == 240
+
+
+def check_gpu_setup(root):
+    """Drive the actual Tk controls on the private desktop with no model or network."""
+    from tkinter import ttk
+    from src import first_run, store_cuda
+    from src.gpu_check import GPU
+    from unittest.mock import Mock
+
+    def widgets(parent):
+        for child in parent.winfo_children():
+            yield child
+            yield from widgets(child)
+
+    cuda = GPU("NVIDIA", "CUDA0")
+    vulkan = GPU("NVIDIA", "Vulkan1")
+
+    def click(label):
+        button = next(w for w in widgets(root) if isinstance(w, ttk.Button) and w["text"] == label)
+        button.invoke()
+
+    for label, expected in (("Download CUDA", True), ("Use Vulkan instead", False)):
+        root.after(30, click, label)
+        assert first_run.cuda_prompt(root, "Vulkan") is expected
+
+    choices = []
+
+    def submit():
+        combo = next(w for w in widgets(root) if isinstance(w, ttk.Combobox))
+        choices.extend(combo["values"])
+        choices.append(combo.current())
+        combo.current(1)
+        click("Set up AI")
+
+    for choice, expected in [(False, vulkan), (True, cuda)]:
+        choices.clear()
+        apply = Mock()
+        cfg = first_run.AppConfig()
+        with (patch.object(first_run, "cuda_prompt", return_value=choice) as consent,
+              patch.object(store_cuda, "installed", return_value=None),
+              patch.object(store_cuda, "install") as download,
+              patch.object(first_run, "prepare_ai", return_value=cfg) as prepare):
+            root.after(30, submit)
+            first_run.run_first_setup(cfg, parent=root, apply_ai=apply, devices=[cuda, vulkan], enable_gpu=cuda if choice else None)
+            assert choices[-1] == (1 if choice else 2)
+            assert choices[0] == "CPU" and choices[1].startswith("CUDA0") and choices[2].startswith("Vulkan1")
+            consent.assert_called_once()
+            assert consent.call_args.args[1] == "Vulkan"
+            assert prepare.call_args.args[4] == expected
+            assert download.call_count == int(choice)
+            apply.assert_called_once_with(cfg)
+
+
+def check_processing_colors(root):
+    """Check the actual setup dropdown before focus, on focus and after reopening."""
+    from tkinter import ttk
+    from src import first_run, ui_style
+    from src.gpu_check import GPU
+
+    def find_box(parent):
+        for child in parent.winfo_children():
+            if isinstance(child, ttk.Combobox):
+                return child
+            found = find_box(child)
+            if found is not None:
+                return found
+
+    results = []
+
+    def inspect():
+        box = find_box(root)
+        window = box.winfo_toplevel()
+        try:
+            style = ttk.Style(box)
+            def color(option, *states):
+                return style.lookup(box["style"], option, ("readonly", *states))
+
+            for name in ("TButton", "TCheckbutton", "TRadiobutton"):
+                assert ".focus" not in str(style.layout(name))
+            assert style.lookup("TButton", "bordercolor", ("focus",)) == ui_style.FOCUS_RING
+            assert style.lookup("TRadiobutton", "background", ("focus",)) == ui_style.BG_BUTTON_HOVER
+            if len(results) == 1:
+                assert box["values"][1].startswith("Vulkan1")
+            popup = box.tk.call("ttk::combobox::PopdownWindow", box)
+            results.append((
+                box.instate(["readonly"]), box.get(), color("fieldbackground"), color("foreground"),
+                color("fieldbackground", "focus"), color("bordercolor", "focus"),
+                color("fieldbackground", "disabled"), color("arrowcolor", "active"),
+                box.tk.call(f"{popup}.f.l", "cget", "-background"),
+                box.tk.call(f"{popup}.f.l", "cget", "-foreground"),
+            ))
+        finally:
+            window.destroy()
+
+    with patch.object(first_run, "high_contrast_enabled", return_value=False):
+        for devices in ([], [GPU("AMD", "Vulkan1", True)], [GPU("AMD", "Vulkan1")]):
+            root.after(40, inspect)
+            first_run.run_first_setup(first_run.AppConfig(), parent=root, devices=devices)
+    assert len(results) == 3
+    for result, label in zip(results, ("CPU", "CPU", "Vulkan1")):
+        readonly, selected, *colors = result
+        assert readonly and selected.startswith(label), result
+        assert colors == [
+            ui_style.BG_HEADER, ui_style.TEXT_PRIMARY, ui_style.BG_HEADER, ui_style.FOCUS_RING,
+            ui_style.BG_CARD, ui_style.TEXT_PRIMARY, ui_style.BG_HEADER, ui_style.TEXT_PRIMARY,
+        ], colors
+
+
+def check_about_windows(root):
+    from src import __version__, about_ui, store_dialog
+
+    with TemporaryDirectory() as tmp:
+        index = Path(tmp) / "00-READ-ME.txt"
+        index.write_text("Overview text", encoding="utf-8-sig")
+        license_file = Path(tmp) / "Example.txt"
+        license_file.write_text("License text", encoding="utf-8")
+        for contrast in (False, True):
+            with (patch.object(store_dialog, "high_contrast_enabled", return_value=contrast),
+                  patch.object(about_ui, "_notices", return_value={"Overview": index, "Example": license_file}),
+                  patch("os.startfile") as launch):
+                about_ui.show_about(root)
+                win = root.children["about"]
+                about_ui.show_about(root)
+                assert root.children["about"] is win
+                assert win.winfo_children()[0].children["version"]["text"] == f"Version {__version__}"
+                win.winfo_children()[-1].children["licenses"].invoke()
+                reader = root.children["licenses"]
+                about_ui.show_licenses(root)
+                assert root.children["licenses"] is reader
+                box = reader.children["documents"]
+                page = next(w.children["notice"] for w in reader.winfo_children() if "notice" in w.children)
+                assert page.get("1.0", "end-1c") == "Overview text"
+                box.current(1)
+                box.event_generate("<<ComboboxSelected>>")
+                root.update()
+                assert page.get("1.0", "end-1c") == "License text" and page["state"] == "disabled"
+                reader.children["close"].invoke()
+                win.winfo_children()[-1].children["close"].invoke()
+                launch.assert_not_called()
+
+
 def exercise_cards():
     # Tk needs a desktop on the interactive station to deliver key events.
     # Keep these windows off the user's desktop. No clipboard operations here.
@@ -268,6 +448,10 @@ def exercise_cards():
                                   on_retry_request=lambda *args: 10)
     root = manager.root
     try:
+        check_store_dialogs(root)
+        check_about_windows(root)
+        check_processing_colors(root)
+        check_gpu_setup(root)
         check_popup_motion(manager)
         cancelled.clear()
         for i in range(1, 5):
@@ -628,7 +812,8 @@ class ReadingTests(unittest.TestCase):
                         self.assertTrue(system.startswith(original))
                         self.assertIn("translate it into natural English", system)
                     else:
-                        self.assertEqual(system, original)
+                        from src.store_safety import GUIDANCE
+                        self.assertEqual(system, original + GUIDANCE)
                     if template == LONG_PASSAGE:
                         self.assertEqual(before, "Quoted text:\n")
                         self.assertEqual(after, LONG_PASSAGE_REQUEST.format(language=name))
@@ -644,7 +829,10 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(selection_instructions(long), LONG_PASSAGE)
         self.assertEqual(selection_instructions(" " * 50 + short), PASSAGE)
         old = PASSAGE.format(language="English") + "Explain this to me in plain English:\n"
-        self.assertEqual(prompt_key(short, "en"), sha256(old.encode()).hexdigest())
+        from src.store_safety import GUIDANCE, REVISION
+        self.assertNotEqual(prompt_key(short, "en"), sha256(old.encode()).hexdigest())
+        expected = PASSAGE.format(language="English") + GUIDANCE + "Explain this to me in plain English:\n" + REVISION
+        self.assertEqual(prompt_key(short, "en"), sha256(expected.encode()).hexdigest())
         self.assertNotEqual(prompt_key(long, "en"), prompt_key(short, "en"))
         self.assertNotEqual(prompt_key(long, "en"), prompt_key(long, "es"))
         with patch("src.llm_client.LONG_PASSAGE_REQUEST", "Different task"):

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+import os
 import re
 import subprocess
 from tempfile import TemporaryDirectory
@@ -85,8 +86,9 @@ def detect_gpus() -> list[GPU]:
     # CUDA is optional and downloaded only on request. Resolve the actual CUDA
     # ordinal against llama-server after installation, before starting a model.
     try:
+        tool = str(Path(os.environ["SystemRoot"]) / "System32/nvidia-smi.exe")
         result = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True,
+            [tool, "--query-gpu=name", "--format=csv,noheader"], capture_output=True,
             text=True, errors="replace", timeout=3, creationflags=subprocess.CREATE_NO_WINDOW,
         )
         names = [n.strip() for n in result.stdout.splitlines() if n.strip()] if not result.returncode else []
@@ -94,26 +96,29 @@ def detect_gpus() -> list[GPU]:
         names = []
     cuda = [GPU(name, f"CUDA{i}") for i, name in enumerate(names)]
     if not cuda:
-        for folder in (RUNTIME_DIR / "cuda", RUNTIME_DIR):
-            server = folder / SERVER_NAME
-            if server.is_file() and engine_backend(server) == "cuda":
-                try:
-                    cuda = list_devices(server)
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-                break
-    cuda_names = {card.name for card in cuda}
-    devices = [gpu for gpu in devices if gpu.name not in cuda_names]
+        cuda = [GPU(card.name, f"CUDA{i}") for i, card in enumerate(
+            card for card in devices if "nvidia" in card.name.lower()
+        )]
     return cuda + sorted(devices, key=lambda gpu: gpu.integrated)
 
 
 def match_gpu(devices: list[GPU], name: str, device: str) -> GPU | None:
     # Ordinals may change after a reboot or driver update.
     matches = [gpu for gpu in devices if gpu.name == name]
+    if device:
+        backend = "cuda" if device.startswith("CUDA") else "vulkan"
+        matches = [gpu for gpu in matches if gpu.backend == backend]
     return next((gpu for gpu in matches if gpu.device == device), matches[0] if matches else None)
 
 
+def default_gpu(devices: list[GPU]) -> GPU | None:
+    """Only dedicated Vulkan devices are automatic. Other GPUs remain selectable."""
+    return next((gpu for gpu in devices if gpu.backend == "vulkan" and not gpu.integrated), None)
+
+
 def preferred_gpu(config: AppConfig, devices: list[GPU]) -> GPU | None:
-    if config.gpu_name:
+    if config.gpu_name and config.gpu_device:
         return match_gpu(devices, config.gpu_name, config.gpu_device)
-    return next((gpu for gpu in devices if not gpu.integrated), None)
+    if config.gpu_name:
+        devices = [gpu for gpu in devices if gpu.name == config.gpu_name]
+    return default_gpu(devices)

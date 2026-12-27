@@ -33,6 +33,30 @@ ROW_GAP = 8
 SAVED_CARD_BORDER = "#2E343C"
 
 
+def dialog_style(parent: tk.Misc, role: str) -> str:
+    """Flat dialog controls with a focus fill, independent of the native focus bitmap."""
+    style = ttk.Style(parent)
+    name = f"TxtSense{role}.TButton"
+    if style.configure(name):
+        return name
+    # Setup can switch an existing interpreter to clam while Settings is open.
+    bg = {"Primary": BG_SELECTION, "Action": BG_BUTTON, "Link": BG_BUTTON}.get(role, BG_CARD)
+    fg = {"Tab": TEXT_MUTED, "Selected": BRASS}.get(role, TEXT_PRIMARY)
+    hover = "#526976" if role == "Primary" else BG_BUTTON_HOVER
+    children = [("Button.label", {"sticky": "nswe"})]
+    if role == "Flag":
+        children.insert(0, ("Checkbutton.indicator", {"side": "left", "sticky": ""}))
+    for theme in {style.theme_use(), "clam"}:
+        style.theme_settings(theme, {name: {
+            "layout": [("Button.padding", {"sticky": "nswe", "children": children})],
+            "configure": dict(background=bg, foreground=fg, font=BODY_FONT if role in ("Choice", "Flag") else ACTION_FONT,
+                              anchor="w" if role in ("Link", "Choice", "Flag") else "center", width=0),
+            "map": dict(background=[("disabled", bg), ("pressed", BG_SELECTION), ("focus", hover),
+                                    ("active", hover)], foreground=[("disabled", TEXT_MUTED)]),
+        }})
+    return name
+
+
 def _style_setup_checkbox(style: ttk.Style, outline: str) -> None:
     """Draw a tick and an empty box with the same outline and spacing."""
     size = style.master.winfo_pixels("10p")
@@ -67,7 +91,7 @@ def style_dark_setup(style: ttk.Style) -> None:
     style.theme_use("clam")
     style.configure(
         ".", background=BG_CARD, foreground=TEXT_PRIMARY, bordercolor=BORDER_COLOR,
-        lightcolor=BG_CARD, darkcolor=BG_CARD, focuscolor=FOCUS_RING, focusthickness=1,
+        lightcolor=BG_CARD, darkcolor=BG_CARD,
     )
     style.map(".", foreground=[("disabled", TEXT_MUTED)])
     style.configure("TLabelframe", relief="solid", borderwidth=1)
@@ -83,15 +107,45 @@ def style_dark_setup(style: ttk.Style) -> None:
         bordercolor=[("focus", FOCUS_RING)], lightcolor=[("focus", BG_HEADER)], darkcolor=[("focus", BG_HEADER)],
     )
 
+    # Clam maps readonly fields to its light frame even with a dark base theme.
+    style.configure(
+        "Setup.TCombobox", padding=(6, 3), background=BG_BUTTON, bordercolor=FIELD_EDGE,
+        lightcolor=BG_HEADER, darkcolor=BG_HEADER, arrowcolor=TEXT_PRIMARY,
+        selectbackground=BG_SELECTION, selectforeground=TEXT_PRIMARY,
+    )
+    style.map(
+        "Setup.TCombobox",
+        fieldbackground=[("disabled", BG_CARD), ("readonly", BG_HEADER)],
+        foreground=[("disabled", TEXT_MUTED), ("readonly", TEXT_PRIMARY)],
+        background=[("disabled", BG_CARD), ("pressed", BG_SELECTION), ("active", BG_BUTTON_HOVER)],
+        arrowcolor=[("disabled", TEXT_MUTED)],
+        bordercolor=[("focus", FOCUS_RING)],
+    )
+    # The popup list is a classic Tk widget, outside the ttk style system.
+    for option, color in (("background", BG_HEADER), ("foreground", TEXT_PRIMARY),
+                          ("selectBackground", BG_SELECTION), ("selectForeground", TEXT_PRIMARY)):
+        style.master.option_add(f"*processing*Listbox.{option}", color)
+
     _style_setup_checkbox(style, FIELD_EDGE)
-    style.map("TCheckbutton", background=[("active", "!disabled", BG_HEADER)])
+    # Clam draws a dotted focus element even with zero focus thickness.
+    # Keep the solid button border and use a fill for radio/check focus.
+    for name in ("TButton", "TCheckbutton", "TRadiobutton"):
+        layout = style.layout(name)
+        children = layout[0][1]["children"]
+        for index, (element, options) in enumerate(children):
+            if element.endswith(".focus"):
+                children[index:index + 1] = options["children"]
+                break
+        style.layout(name, layout)
+    choice_fill = [("focus", "!disabled", BG_BUTTON_HOVER), ("active", "!disabled", BG_HEADER)]
+    style.map("TCheckbutton", background=choice_fill)
     style.configure(
         "TRadiobutton", indicatorsize="10p", indicatormargin=(1, 1, 7, 1),
         indicatorbackground=BG_HEADER, indicatorforeground=TEXT_PRIMARY,
         upperbordercolor=FIELD_EDGE, lowerbordercolor=FIELD_EDGE,
     )
     style.map(
-        "TRadiobutton", background=[("active", "!disabled", BG_HEADER)],
+        "TRadiobutton", background=choice_fill,
         indicatorbackground=[
             ("disabled", "selected", "#52525B"), ("disabled", BG_HEADER),
             ("selected", BG_SELECTION), ("active", BG_BUTTON_HOVER),

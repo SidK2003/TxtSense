@@ -3,7 +3,6 @@
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
-import socket
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -44,6 +43,14 @@ def check_engine(server_exe: Path) -> None:
 
 
 def prepare_engine(root: Path, backend: str, report: Callable) -> Path:
+    if backend == "cuda":
+        from . import store_cuda
+        folder = store_cuda.installed(root)
+        if folder is None:
+            raise RuntimeError("Open Set up AI to download NVIDIA CUDA support.")
+        server = folder / SERVER_NAME
+        check_engine(server)
+        return server
     runtime = root / "runtime" / "llama"
     # Discover installed engines independently of the active mode, including
     # earlier source installations directly in runtime/llama.
@@ -65,7 +72,7 @@ def prepare_engine(root: Path, backend: str, report: Callable) -> Path:
         if backend in ("cpu", "vulkan") and BUNDLE.is_file():
             report("Installing the bundled " + ("CPU" if backend == "cpu" else "GPU") + " engine")
             unpack_engine(new, backend)
-        elif backend != "cuda" and IS_FROZEN:
+        elif IS_FROZEN:
             raise FileNotFoundError("The installer is missing its local engine.")
         else:
             report("Downloading GPU support" if backend != "cpu" else "Downloading CPU support")
@@ -99,11 +106,7 @@ def select_engine(config: AppConfig, root: Path, gpu: GPU | None, report: Callab
 
 
 def probe_model(config: AppConfig, root: Path, cancelled: Event) -> None:
-    # Probe on a separate local port without touching the user's configured port.
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    probe = replace(config, host="127.0.0.1", port=port, log_path=root / "data" / "ai-setup.log")
+    probe = replace(config, log_path=root / "data" / "ai-setup.log")
     server = LlamaServerManager(probe)
     try:
         server.ensure_running(cancelled=cancelled)
@@ -124,11 +127,12 @@ def prepare_ai(
     models = root / "models"
     path = local_path if preset == "local" else models / MODEL_PRESETS[preset]["filename"]
     candidate = replace(config, ai_enabled=True, model_path=path)
-    if not candidate.has_model():
-        if preset == "local":
+    if preset == "local":
+        if not candidate.has_model():
             raise ValueError("Choose a readable GGUF model file.")
-        report("Preparing the model download")
-        download_model(preset, force=True, progress=report, models_dir=models)
+    else:
+        report("Checking the model download")
+        download_model(preset, force=not candidate.has_model(), progress=report, models_dir=models)
     report("Checking the AI engine")
     candidate = select_engine(candidate, root, gpu, report)
     report("Testing the model with a short explanation")

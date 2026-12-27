@@ -1,7 +1,6 @@
 """Download llama-server and GGUF models using only the standard library."""
 
 import argparse
-import json
 from hashlib import sha256
 import shutil
 import sys
@@ -19,7 +18,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.config import MODELS_DIR, RUNTIME_DIR  # noqa: E402
-from src.gpu_check import BUNDLE, VERSION, detect_gpus, engine_backend  # noqa: E402
+from src.gpu_check import BUNDLE, VERSION, default_gpu, detect_gpus, engine_backend  # noqa: E402
 
 ENGINE_FILES = {
     "cpu": ("5d91f747a77f5418ba825ec7f6b7a51c31fdbada720a51ad6ba3c3982525fbef",),
@@ -77,27 +76,21 @@ MODEL_PRESETS = {
     },
 }
 
+# Immutable Hugging Face commits and LFS SHA-256 values for every download preset.
+STORE_MODELS = {
+    "qwen3.5-0.8b": ("e524882462b3f2a9fe83be967c654c4322abb2f6",
+                     "0ad885ffd4bb022fc4f0d33a3308fa108ef8613159d3b3a67e23abca056b7a6c"),
+    "qwen3.5-2b": ("f6d5376be1edb4d416d56da11e5397a961aca8ae",
+                   "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"),
+    "qwen3.5-4b": ("e87f176479d0855a907a41277aca2f8ee7a09523",
+                   "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"),
+    QWEN_9B: ("3885219b6810b007914f3a7950a8d1b469d598a5",
+              "91898433cf5ce0a8f45516a4cc3e9343b6e01d052d01f684309098c66a326c59"),
+}
+
 USER_AGENT = "TxtSense-Downloader/1.0"
 SETUP_MODEL_PRESETS = ("qwen3.5-2b", "qwen3.5-4b", QWEN_9B)
 DownloadProgress = Callable[[str, int, int], None]
-
-
-def fetch_text(url: str, accept: str = "text/html") -> str:
-    """Fetch a text/HTML/JSON response from a URL using Python's stdlib."""
-    request = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept": accept,
-        },
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return response.read().decode("utf-8", errors="replace")
-
-
-def fetch_json(url: str) -> dict | list:
-    """Fetch and parse a JSON document from a URL using Python's stdlib."""
-    return json.loads(fetch_text(url, accept="application/json"))
 
 
 def download_file(
@@ -107,6 +100,7 @@ def download_file(
     *,
     progress: DownloadProgress | None = None,
     expected_header: bytes = b"",
+    expected_digest: str = "",
 ) -> Path:
     """
     Download `url` to `destination` safely.
@@ -117,6 +111,8 @@ def download_file(
     destination.parent.mkdir(parents=True, exist_ok=True)
 
     if destination.exists() and destination.stat().st_size > 0 and not force:
+        if expected_digest:
+            verify_archive(destination, expected_digest)
         size_mb = destination.stat().st_size / (1024 * 1024)
         print(f"[skip] Already exists: {destination.name} ({size_mb:.1f} MB)")
         return destination
@@ -131,6 +127,7 @@ def download_file(
     try:
         if progress is not None:
             progress(destination.name, 0, 0)
+        digest = sha256() if expected_digest else None
         with urllib.request.urlopen(request, timeout=60) as response:
             total_header = response.headers.get("Content-Length")
             total_bytes = int(total_header) if total_header and total_header.isdigit() else 0
@@ -143,6 +140,8 @@ def download_file(
                     chunk = response.read(chunk_size)
                     if not chunk:
                         break
+                    if digest is not None:
+                        digest.update(chunk)
                     out_file.write(chunk)
                     downloaded += len(chunk)
 
@@ -163,6 +162,8 @@ def download_file(
 
         if not downloaded or (total_bytes and downloaded != total_bytes):
             raise IOError(f"Incomplete download of {destination.name}.")
+        if digest is not None and digest.hexdigest() != expected_digest:
+            raise ValueError("File verification failed. Please download the file again.")
         if expected_header:
             with temp_file.open("rb") as contents:
                 if contents.read(len(expected_header)) != expected_header:
@@ -204,8 +205,8 @@ def extract_zip_flat_into(zip_path: Path, target_dir: Path) -> None:
 def resolve_backend(requested: str) -> str:
     if requested != "auto":
         return requested
-    devices = detect_gpus()
-    return devices[0].backend if devices and not devices[0].integrated else "cpu"
+    gpu = default_gpu(detect_gpus())
+    return gpu.backend if gpu else "cpu"
 
 
 def download_llama_server(
@@ -251,17 +252,6 @@ def download_llama_server(
     return server_exe
 
 
-def verify_hf_file_exists(repo: str, filename: str) -> None:
-    """Verify via Hugging Face API that the target GGUF filename exists in the repo."""
-    api_url = f"https://huggingface.co/api/models/{repo}"
-    metadata = fetch_json(api_url)
-    siblings = {item.get("rfilename") for item in metadata.get("siblings", [])}
-    if filename not in siblings:
-        raise FileNotFoundError(
-            f"File '{filename}' was not found in Hugging Face repo '{repo}'."
-        )
-
-
 def download_model(
     preset_key: str,
     force: bool = False,
@@ -279,11 +269,9 @@ def download_model(
     print(f"Repo: {repo}")
     print(f"Info: {preset['description']}")
 
-    if not dest.exists() or force:
-        verify_hf_file_exists(repo, filename)
-
-    url = f"https://huggingface.co/{repo}/resolve/main/{filename}"
-    download_file(url, dest, force=force, progress=progress, expected_header=b"GGUF")
+    revision, digest = STORE_MODELS[preset_key]
+    url = f"https://huggingface.co/{repo}/resolve/{revision}/{filename}"
+    download_file(url, dest, force=force, progress=progress, expected_header=b"GGUF", expected_digest=digest)
     print(f"[ok] Model ready at: {dest}")
     return dest
 
@@ -302,7 +290,7 @@ def main() -> int:
         "--backend",
         choices=["auto", "cuda", "vulkan", "cpu"],
         default="auto",
-        help="Runtime backend to download (default: auto-detect GPU)",
+        help="Runtime backend to download (default: dedicated Vulkan GPU if available, otherwise CPU)",
     )
     parser.add_argument(
         "--force",

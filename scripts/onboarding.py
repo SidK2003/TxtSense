@@ -135,8 +135,16 @@ def run_onboarding(no_launch: bool = False) -> int:
     print()
     print("--- Hardware Check ---")
     try:
+        if gpu and gpu.backend == "cuda":
+            from src import store_cuda
+            if not store_cuda.installed(PROJECT_ROOT):
+                if _ask_yes_no("Download NVIDIA CUDA support from llama.cpp on GitHub (about 770 MB)?", False):
+                    store_cuda.install(print, PROJECT_ROOT)
+                else:
+                    gpu = next((card for card in devices if card.backend == "vulkan"
+                                and card.name == gpu.name), None)
         cfg = select_engine(cfg, PROJECT_ROOT, gpu, print)
-    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
         if not gpu:
             raise
         print(f"GPU setup failed ({error}). Trying the CPU.")
@@ -148,23 +156,20 @@ def run_onboarding(no_launch: bool = False) -> int:
     print()
     previous_model = cfg.model_path
     cfg.model_path = _ask_model(previous_model)
+    preset = next((key for key, info in MODEL_PRESETS.items()
+                   if cfg.model_path == MODELS_DIR / info["filename"]), None)
+    if preset and cfg.model_path not in cfg.manual_models:
+        print(f"[Setup] Checking {cfg.model_path.name}...")
+        download_model(preset, force=not cfg.has_model())
     if not cfg.has_model():
-        preset = next((key for key, info in MODEL_PRESETS.items()
-                       if cfg.model_path == MODELS_DIR / info["filename"]), None)
-        if preset is None:
-            raise ValueError(f"Provide a GGUF model at {cfg.model_path} or update data/config.json.")
-        print(f"[Setup] Downloading {cfg.model_path.name}...")
-        download_model(preset, force=True)
-        if not cfg.has_model():
-            raise ValueError(f"Downloaded model has no GGUF header: {cfg.model_path}")
+        raise ValueError(f"Provide a GGUF model at {cfg.model_path} or update data/config.json.")
     print(f"   -> AI model: {cfg.model_path.name}")
 
     # 3. Review saved preferences
     print()
     print("--- Quick Preferences ---")
-    print("  (Tip: After setup, right-click the magnifying-glass icon in your")
-    print("   Windows system tray anytime to pause/resume features, switch GPU/CPU,")
-    print("   unload VRAM, or edit settings.)")
+    print("  Click the magnifying glass in the Windows system tray to open Settings.")
+    print("  Right-click for saved terms, selection modes and Exit.")
     print()
 
     enable_autostart = _ask_yes_no(

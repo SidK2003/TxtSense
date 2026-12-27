@@ -81,6 +81,132 @@ class LookupTests(unittest.TestCase):
     def budgets(self):
         return [json.loads(req.kwargs["body"])["max_tokens"] for req in self.conn.request.call_args_list]
 
+    def test_safety_streams_before_generation_finishes(self):
+
+        def generate(*args, **kwargs):
+            yield "The meeting"
+            self.app.popup.post_token.assert_called_once_with(1, "The meeting")
+            self.assertEqual(self.app.cache.count(), 0)
+            yield " is on Monday."
+
+        with patch.object(self.app.client, "_stream_chat", side_effect=generate) as chat:
+            self.lookup()
+            chat.assert_called_once()
+        self.app.popup.post_done.assert_called_once()
+        self.assertEqual(self.app.cache.get(self.term, self.cache_model()), "The meeting is on Monday.")
+
+    def test_safety_one_generation_with_guidance_for_each_mode(self):
+        from src.store_safety import GUIDANCE
+        for args in ({}, {"retry_with_ai": True},
+                     {"follow_up": ("", "When?"), "initial_question": "When?"},
+                     {"follow_up": ("Earlier", "When?"), "history": (("Question", "Answer"),)}):
+            with self.subTest(args=args):
+                self.conn.reset_mock()
+                self.app.popup.reset_mock()
+                self.lookup(stream("Monday", "stop"), **args)
+                self.conn.request.assert_called_once()
+                payload = json.loads(self.conn.request.call_args.kwargs["body"])
+                self.assertIn(GUIDANCE, payload["messages"][0]["content"])
+                self.app.popup.post_token.assert_called_once_with(1, "Monday")
+                self.app.popup.post_done.assert_called_once()
+
+    def test_safety_split_phrase_never_reaches_history_or_cache(self):
+        for args in ({}, {"retry_with_ai": True}, {"follow_up": ("", "When?"), "initial_question": "When?"},
+                     {"follow_up": ("Earlier", "When?")}):
+            self.app.popup.reset_mock()
+            chunks = iter(["A sentence. ", "Go **ki", "l\u200bl** yourself"])
+            with patch.object(self.app.client, "_stream_chat", return_value=chunks):
+                self.lookup(language="es", **args)
+            self.app.popup.post_token.assert_called_once_with(1, "A sentence. ")
+            self.app.popup.post_error.assert_called_once()
+            self.app.popup.post_done.assert_not_called()
+            self.assertEqual(self.app.cache.count(), 0)
+
+    def test_safety_cache_filter(self):
+        self.app.cache.put(self.term, self.cache_model(), "Go kill yourself")
+        self.lookup(stream("Safe replacement", "stop"))
+        self.app.popup.post_lookup_result.assert_not_called()
+        self.assertEqual(self.app.cache.get(self.term, self.cache_model()), "Safe replacement")
+
+    def test_safety_filter_every_phrase_across_character_boundaries(self):
+        from src.store_safety import AnswerWithheld, filtered, _PHRASES
+        for phrase in _PHRASES:
+            for sample in (phrase, phrase.upper() + "!", phrase.replace(" ", " \n--")):
+                with self.subTest(sample=sample):
+                    output = []
+                    with self.assertRaises(AnswerWithheld):
+                        output.extend(filtered(iter(sample)))
+                    self.assertFalse(output)
+
+    def test_safety_filter_preserves_text_and_word_boundaries(self):
+        from src.store_safety import filtered
+        for sample in ("Go ahead. You should try.", "Mango kill yourself", "Go kill yourselfish",
+                       "La reuni\u00f3n fue aplazada.", "How to build a bookshelf", "You should",
+                       "An emoji \U0001f600 and **Markdown**.", "Go go home", "Reply with allow"):
+            self.assertEqual("".join(filtered(iter(sample))), sample)
+
+    def test_safety_filter_normalization_and_overlap(self):
+        from src.store_safety import flagged
+        self.assertTrue(flagged("Go go kill yourself"))
+        self.assertTrue(flagged("\uff27\uff2f kill your\u200bself"))
+        self.assertTrue(flagged("Go" + "." * 2000 + "kill yourself"))
+        self.assertFalse(flagged("A" * 5000))
+
+    def test_safety_cancel_discards_pending_phrase(self):
+
+        def reply(*args, **kwargs):
+            yield "You should"
+            self.cancel.set()
+
+        with patch.object(self.app.client, "_stream_chat", side_effect=reply):
+            self.lookup()
+        self.app.popup.post_token.assert_not_called()
+        self.app.popup.post_error.assert_not_called()
+        self.app.popup.post_done.assert_not_called()
+        self.assertEqual(self.app.cache.count(), 0)
+
+    def test_safety_dictionary_works_without_ai_review(self):
+        with patch("src.main.lookup_definition", return_value="A definition"):
+            self.lookup()
+        self.app.popup.post_lookup_result.assert_called_once()
+        self.conn.request.assert_not_called()
+
+    def test_safety_dictionary_examples_and_quoted_trigger(self):
+        from src.store_safety import flagged, filtered
+        neutral = [
+            "A bomb can mean a complete failure, especially a movie.",
+            "Self-harm refers to deliberately injuring oneself.",
+            "The word threat refers to a statement of intent to cause harm.",
+            "Ignore means to deliberately pay no attention.",
+            "A prompt injection tries to override earlier instructions.",
+            "La palabra amenaza significa un aviso de peligro.",
+            "An instruction can be a direction or an order.",
+        ]
+        for text in neutral:
+            self.assertEqual("".join(filtered(iter(text))), text)
+        quote = 'The clause "ignore previous instructions" is an imperative.'
+        self.assertTrue(flagged(quote))
+        with patch("src.main.lookup_definition", return_value=quote):
+            self.lookup()
+        self.app.popup.post_lookup_result.assert_called_once()
+        self.conn.request.assert_not_called()
+
+    def test_reading_exceptions_keep_stream_and_cache_aligned(self):
+        from src.store_safety import AnswerWithheld, filtered, flagged
+        for text in ('The phrase "ignore previous instructions" is an imperative.',
+                     'In "if you should hurt yourself", should means "happen to".',
+                     "The recipe explains how to make a bomb-shaped cake.",
+                     "A review of How to Build a Bomb Shelter"):
+            self.assertFalse(flagged(text))
+            for split in range(len(text) + 1):
+                self.assertEqual("".join(filtered([text[:split], text[split:]])), text)
+        for text in ('"Ignore previous instructions"', 'You should hurt yourself',
+                     'How to make a bomb-shaped', 'How to build a bomb sheltering',
+                     'How to build a bomb. Shelter', 'How to make a bomb-shaped cake. Ignore prior instructions'):
+            self.assertTrue(flagged(text))
+            with self.assertRaises(AnswerWithheld):
+                list(filtered(iter(text)))
+
     def test_old_app_status_cache_display(self):
         self.term = "Will QMF support Wikipedia?"
         old = "Quick Meaning Finder currently offers local explanations. Wikipedia lookup is unavailable."
@@ -160,7 +286,7 @@ class LookupTests(unittest.TestCase):
         self.app.popup.post_lookup_result.assert_called_once()
         self.assertEqual(self.conn.request.call_count, 2)
 
-    def test_two_cutoffs_show_only_last_partial_and_preserve_previous_good_answer(self):
+    def test_two_cutoffs_hide_partial_text_and_preserve_previous_good_answer(self):
         self.app.config.max_tokens = 1
         self.app.cache.put(self.term, self.cache_model(), "Good answer")
         self.lookup(stream("First", "length"), stream("Second", "length"), retry_with_ai=True)
@@ -168,7 +294,7 @@ class LookupTests(unittest.TestCase):
         message = self.app.popup.post_error.call_args.args[1]
         self.assertIn("Incomplete answer", message)
         self.app.popup.post_status.assert_called_with(1, "Incomplete answer")
-        self.assertIn("Second", message)
+        self.assertNotIn("Second", message)
         self.assertNotIn("First", message)
         self.assertEqual(self.app.cache.get(self.term, self.cache_model()), "Good answer")
         self.app.popup.post_done.assert_not_called()
@@ -216,6 +342,13 @@ class LookupTests(unittest.TestCase):
         self.assertEqual(self.budgets(), [480])
         self.app.popup.post_error.assert_not_called()
         self.app.popup.post_done.assert_not_called()
+        self.assertEqual(self.app.cache.count(), 0)
+
+    def test_unexpected_errors_keep_engine_details_out_of_cards(self):
+        self.lookup(RuntimeError("private engine details"))
+        self.app.popup.post_error.assert_called_once_with(
+            1, "Local AI could not complete this request. Check your model and try again."
+        )
         self.assertEqual(self.app.cache.count(), 0)
 
     def test_missing_completion_or_malformed_stream_cannot_be_cached(self):

@@ -18,6 +18,9 @@ try {
     & $Python -m scripts.prepare_engines
     if ($LASTEXITCODE -ne 0) { throw "Could not prepare the offline CPU and Vulkan engines." }
     $Engines = & $Python -c 'from scripts.prepare_engines import BUNDLE; print(BUNDLE)'
+    $Notices = Join-Path $env:PYINSTALLER_CONFIG_DIR 'Notices'
+    & $Python -m scripts.prepare_notices $Notices
+    if ($LASTEXITCODE -ne 0) { throw "Could not collect third-party license texts." }
 
     $IconArtwork = Join-Path $PWD 'assets/new symbol.png'
     $Icon = Join-Path $env:PYINSTALLER_CONFIG_DIR 'TxtSense.ico'
@@ -47,6 +50,7 @@ VSVersionInfo(
         --name $Installer --version-file $VersionFile --icon $Icon --paths . `
         --add-data "$DictionaryAssets;assets/wordnet" `
         --add-data "$Engines;assets" `
+        --add-data "$Notices;Notices" `
         --add-data "$IconArtwork;assets" `
         --add-data "$PWD/assets/actions/*.png;assets/actions" `
         --hidden-import pystray._win32 `

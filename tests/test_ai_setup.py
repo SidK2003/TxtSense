@@ -3,7 +3,6 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
-import sys
 import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
@@ -73,15 +72,164 @@ class SetupTests(unittest.TestCase):
         self.assertFalse(self.cfg.ai_enabled)
         self.assertFalse((self.root / "data" / "config.json").exists())
 
-    def test_failed_cuda_download_keeps_cpu_runtime(self):
+    def test_preferences_round_trip_keeps_custom_exe_settings(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from src import config, store_settings
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            config.update_user_config({"host": "remote", "port": 99, "server_exe": "fake.exe",
+                                       "explanation_language": "de", "ai_enabled": False}, config_file=path)
+            edits = store_settings.preferences({
+                "hotkey": "Ctrl+Shift+J", "ask_hotkey": "Ctrl+Alt+K", "selection_toggle_hotkey": "",
+                "excluded_processes": ["Example.exe", "example.EXE"], "cache_enabled": False,
+                "temperature": "0.35", "idle_unload_seconds": "0", "max_tokens": "512",
+                "follow_up_max_tokens": "450", "context_size": "8192", "float_button_timeout_ms": "5000",
+                "tray_notifications": False, "require_ibeam_cursor": False,
+                "server_exe": "ignored", "host": "ignored", "port": "123", "ai_enabled": True,
+            }, strict=True)
+            self.assertFalse(set(edits) & {"server_exe", "host", "port", "ai_enabled"})
+            config.update_user_config(edits, config_file=path)
+            with patch.object(config, "USER_CONFIG_FILE", path):
+                restored = config.load_config(prepare_environment=False)
+            self.assertEqual((restored.host, restored.port), ("127.0.0.1", 0))
+            self.assertEqual(restored.server_exe.name, "fake.exe")
+            self.assertFalse(restored.ai_enabled)
+            self.assertEqual(restored.explanation_language, "de")
+            self.assertEqual(restored.excluded_processes, ("example.exe",))
+            self.assertEqual(restored.temperature, 0.35)
+            self.assertEqual(restored.idle_unload_seconds, 0)
+            for key, value in edits.items():
+                if key != "excluded_processes":
+                    self.assertEqual(getattr(restored, key), value)
+
+    def test_invalid_saved_preferences_preserve_other_settings(self):
+        from src import config
+        path = self.root / "config.json"
+        config.update_user_config({
+            "temperature": "bad", "context_size": -1, "max_tokens": None,
+            "hotkey": "Ctrl+", "cache_enabled": "false", "idle_unload_seconds": 120,
+            "server_exe": "custom.exe", "enable_thinking": True,
+        }, config_file=path)
+        before = path.read_bytes()
+        with patch.object(config, "USER_CONFIG_FILE", path):
+            cfg = config.load_config(prepare_environment=False)
+        for key in ("temperature", "context_size", "max_tokens", "hotkey", "cache_enabled"):
+            self.assertEqual(getattr(cfg, key), getattr(AppConfig(), key))
+        self.assertEqual(cfg.idle_unload_seconds, 120)
+        self.assertEqual(cfg.server_exe.name, "custom.exe")
+        self.assertTrue(cfg.enable_thinking)
+        self.assertEqual(before, path.read_bytes())
+
+    def test_reject_invalid_form_input(self):
+        from src.store_settings import preferences
+        for key, value in [("hotkey", "Ctrl+Alt+Space"), ("ask_hotkey", "Control+Shift+Space"),
+                           ("hotkey", "A"), ("hotkey", "Ctrl+A+B"), ("hotkey", "Ctrl+"),
+                           ("hotkey", None), ("max_tokens", -1), ("context_size", "1.5"),
+                           ("temperature", "NaN"), ("excluded_processes", ["C:/example.exe"]),
+                           ("excluded_processes", "oops"), ("float_button_timeout_ms", 499)]:
+            with self.subTest(key=key, value=value):
+                with self.assertRaises(ValueError):
+                    preferences({key: value}, strict=True)
+                data = preferences({key: value, "idle_unload_seconds": 120})
+                self.assertNotIn(key, data)
+                self.assertEqual(data["idle_unload_seconds"], 120)
+
+    def test_store_download_verifies_contents_before_replacing(self):
+        from io import BytesIO
+        from hashlib import sha256
+        from scripts import download_llm
+        data = b"GGUFtest"
+        with TemporaryDirectory() as tmp:
+            self.assertEqual(set(download_llm.STORE_MODELS), set(download_llm.MODEL_PRESETS))
+            key = "qwen3.5-2b"
+            root = Path(tmp)
+            path = root / download_llm.MODEL_PRESETS[key]["filename"]
+            path.write_bytes(b"original")
+            for digest in ("0" * 64, sha256(data).hexdigest()):
+                response = BytesIO(data)
+                response.headers = {}
+                with (patch.dict(download_llm.STORE_MODELS, {key: ("revision", digest)}),
+                      patch("urllib.request.urlopen", return_value=response) as request):
+                    if digest.startswith("0000"):
+                        with self.assertRaisesRegex(ValueError, "verification"):
+                            download_llm.download_model(key, force=True, models_dir=root, progress=Mock())
+                        self.assertEqual(path.read_bytes(), b"original")
+                    else:
+                        download_llm.download_model(key, force=True, models_dir=root, progress=Mock())
+                        self.assertEqual(path.read_bytes(), data)
+                    self.assertIn("/resolve/revision/", request.call_args.args[0].full_url)
+                    self.assertFalse(path.with_suffix(".gguf.part").exists())
+
+    def test_cuda_requires_consent_and_preserves_cpu_on_download_failure(self):
+        from src import store_cuda
         cpu = self.server.parent / "cpu" / self.server.name
         cpu.parent.mkdir(parents=True)
         cpu.write_bytes(b"working")
-        with patch.object(ai_setup, "download_llama_server", side_effect=OSError("offline")):
-            with self.assertRaisesRegex(OSError, "offline"):
+        with patch.object(store_cuda, "download_file", side_effect=OSError("offline")) as download:
+            with self.assertRaisesRegex(RuntimeError, "Set up AI"):
                 self.prepare(gpu=GPU("NVIDIA", "CUDA0"))
+            download.assert_not_called()
+            with self.assertRaisesRegex(OSError, "offline"):
+                store_cuda.install(self.report, self.root)
         self.assertEqual(cpu.read_bytes(), b"working")
         self.assertFalse((self.server.parent / "cuda").exists())
+
+    def test_cuda_legacy_layout_and_verified_staging(self):
+        from hashlib import sha256
+        from io import BytesIO
+        from src import store_cuda
+        payload = BytesIO()
+        files = {"ggml-cuda.dll": b"library", "llama-server.exe": b"server"}
+        with ZipFile(payload, "w") as archive:
+            for name, data in files.items():
+                archive.writestr(name, data)
+            archive.writestr("unwanted.exe", b"ignore")
+        data = payload.getvalue()
+        hashes = {name: sha256(content).hexdigest() for name, content in files.items()}
+        bundle = self.root.parent / "engine.zip"
+        with ZipFile(bundle, "w") as archive:
+            archive.writestr("LICENSE-llama.cpp", b"terms")
+        archives = [("test.zip", "https://example.invalid/test.zip", sha256(data).hexdigest())]
+        runtime = self.server.parent
+        with (patch.object(store_cuda, "FILES", hashes), patch.object(store_cuda, "BUNDLE", bundle),
+              patch.object(store_cuda, "engine_archives", return_value=archives),
+              patch("urllib.request.urlopen") as fetch):
+            for content in [b"damaged", data]:
+                response = BytesIO(content)
+                response.headers = {}
+                fetch.return_value = response
+                if content != data:
+                    with self.assertRaisesRegex(ValueError, "verification"):
+                        store_cuda.install(self.report, self.root)
+                    self.assertFalse((runtime / "cuda").exists())
+                else:
+                    store_cuda.install(self.report, self.root)
+            folder = runtime / "cuda"
+            self.assertEqual(store_cuda.installed(self.root), folder)
+            self.assertFalse((folder / "unwanted.exe").exists())
+            store_cuda.install(self.report, self.root)
+            self.assertEqual(fetch.call_count, 2)
+            (folder / "llama-server.exe").write_bytes(b"changed")
+            self.assertIsNone(store_cuda.installed(self.root))
+            fetch.side_effect = InterruptedError
+            with self.assertRaises(InterruptedError):
+                store_cuda.install(self.report, self.root)
+            self.assertEqual((folder / "llama-server.exe").read_bytes(), b"changed")
+            for name, data in files.items():
+                (runtime / name).write_bytes(data)
+            self.assertEqual(store_cuda.installed(self.root), runtime)
+
+    def test_nvidia_backend_choice_survives_device_renumbering(self):
+        from src import gpu_check
+        cuda = GPU("NVIDIA", "CUDA0")
+        vulkan = GPU("NVIDIA", "Vulkan0")
+        with (patch.object(gpu_check, "vulkan_devices", return_value=[vulkan]),
+              patch.object(gpu_check.subprocess, "run", side_effect=FileNotFoundError)):
+            devices = gpu_check.detect_gpus()
+        self.assertEqual(devices, [cuda, vulkan])
+        self.assertEqual(gpu_check.match_gpu(devices, "NVIDIA", "Vulkan1"), vulkan)
+        self.assertIsNone(gpu_check.match_gpu([cuda], "NVIDIA", "Vulkan0"))
 
     def test_settings_round_trip_and_legacy_defaults(self):
         config_path = self.root / "data" / "config.json"
@@ -127,38 +275,29 @@ class SetupTests(unittest.TestCase):
         self.cfg = candidate
         self.assertEqual(self.prepare().known_models, candidate.known_models)
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows tray")
-    def test_menu_tracks_folder_and_external_files_and_ends_with_add(self):
-        from src.tray import TrayController
-        import pystray
+    def test_settings_tracks_folder_and_external_files(self):
+        from src.settings_ui import model_choices
 
         models = self.root / "models"
         models.mkdir(parents=True)
         local = models / self.model.name
         local.write_bytes(b"GGUFexample")
         (models / "invalid.gguf").write_bytes(b"invalid")
-        tray = TrayController.__new__(TrayController)
-        tray._get_known_models = lambda: (local, self.model)
-        tray._get_manual_models = lambda: (self.model,)
-        tray._get_model_path = lambda: self.model
-        tray._ai_enabled = lambda: True
-        tray._on_select_model = Mock()
-        added = []
-        tray._on_add_model = lambda: added.append(True)
-        with patch("src.tray.MODELS_DIR", models):
-            menu = pystray.Menu(tray._model_items)
-            items = list(menu)
-            self.assertEqual(len(items), 4)
-            self.assertEqual(items[-1].text, "Add Model…")
-            items[-1](None)
-            self.assertEqual(added, [True])
-            self.assertNotEqual(items[0].text, items[1].text)
-            active = next(item for item in items if item.checked)
-            self.assertIn("(manually added)", active.text)
-            active(None)
-            tray._on_select_model.assert_called_once_with(self.model)
+        self.cfg.known_models = (self.model,)
+        self.cfg.manual_models = (self.model,)
+        self.cfg.model_path = self.model
+        self.cfg.ai_enabled = True
+        with patch("src.settings_ui.MODELS_DIR", models):
+            items = list(model_choices(self.cfg))
+            self.assertEqual(len(items), 2)
+            self.assertNotEqual(items[0][0], items[1][0])
+            self.assertEqual({item[1] for item in items}, {local, self.model})
+            active, = [item for item in items if item[2]]
+            self.assertIn("(manually added)", active[0])
+            self.assertEqual(active[1], self.model)
             self.model.unlink()
-            self.assertTrue(any(item.text.startswith("Locate ") for item in menu))
+            self.assertTrue(any(label.startswith("Locate ") and not checked
+                                for label, _, checked in model_choices(self.cfg)))
 
     @patch("src.ai_setup.prepare_engine")
     @patch("src.ai_setup.probe_model")

@@ -8,8 +8,6 @@
   "gpu_name": "",
   "gpu_device": "",
   "server_exe": "runtime/llama/cuda/llama-server.exe",
-  "host": "127.0.0.1",
-  "port": 8765,
   "gpu_layers": 99,
   "context_size": 4096,
   "explanation_language": "en",

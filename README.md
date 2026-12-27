@@ -42,6 +42,8 @@
 
 English explanations check the built-in dictionary and previously cached answers before loading the model. Ask starts loading the model while you type. All lookups run on your PC.
 
+Local AI uses additional guidance and checks streamed and cached answers for a small set of English phrases. The filter can withhold an answer quoting one of those phrases even in a neutral explanation. It can miss harmful wording, particularly in other languages. The offline dictionary is independent of the AI filter.
+
 ## Setup
 
 ### Windows installer
@@ -49,11 +51,11 @@ English explanations check the built-in dictionary and previously cached answers
 1. Click **Download for Windows** at the top of this page.
 2. Double-click the file. Keep the suggested installation folder or click **Browse** to choose where setup should create a `TxtSense` subfolder.
 3. Choose how explanations open, whether to start at sign-in, and whether to create a desktop shortcut. Click **Next**.
-4. Choose how to set up AI. **Use GPU acceleration** defaults to a compatible dedicated graphics card. Leave it unchecked to use the CPU. CPU support and Vulkan for compatible AMD and Intel GPUs are included. NVIDIA acceleration uses CUDA and may require a download. TxtSense saves all model and engine downloads in its installation folder.
+4. Choose how to set up AI. **AI processing** defaults to Vulkan on a compatible dedicated GPU. With integrated graphics only or no compatible GPU, it defaults to CPU. You can still select integrated Vulkan manually. You can choose CUDA on supported NVIDIA GPUs. If CUDA needs an additional download, setup shows the terms and asks before downloading about 770 MB. You can choose the offered Vulkan or CPU alternative. TxtSense verifies CUDA downloads and checks preset downloads against the expected SHA-256, including existing files reused by the downloader. For a custom GGUF, choose the local file option. Downloads stay in your installation folder.
 
    - **Download a recommended model** offers Qwen3.5 4B (2.74 GB), 2B (1.28 GB), or 9B Q6_K (7.46 GB, requires more resources).
    - **Use an existing GGUF model** lets you browse for a chat or instruction-tuned model. TxtSense reads the file in place and checks that it generates text. Quality varies by model.
-   - **Continue without AI** installs the offline dictionary. Choose **Setup AI** in the tray or **Set up AI** in a lookup popup whenever you're ready.
+   - **Continue without AI** installs the offline dictionary. Choose **Settings → Local AI → Set up AI** or **Set up AI** in a lookup popup whenever you're ready.
 
 5. When setup confirms the installation is complete, click **Launch TxtSense**. Look for the gold magnifying glass in the Windows system tray and select some text to try it.
 
@@ -73,7 +75,7 @@ Older links download `installQMF.exe`. Both files contain the same installer. Ru
 
 The installer supports upgrades in place. It cannot install an older version over a newer one.
 
-In 1.6.5 and later, **Check for Updates** in the tray checks GitHub for a newer stable release when you click it. Choose whether to open the release page. Download and run the installer yourself. TxtSense does not check in the background.
+Choose **Settings → About → Check for updates** to check GitHub for a newer stable release. Choose whether to open the release page. Download and run the installer yourself. TxtSense does not check in the background.
 
 ### Uninstalling TxtSense
 
@@ -89,7 +91,7 @@ To reinstall, select the previous installation folder itself in **Browse**. Conf
 
 ### Run from source
 
-Requires 64-bit Windows 10 or 11 and Python 3.10 or newer with Tkinter. Setup needs internet access to download dependencies, the dictionary, the server, and the model. Setup stores them in the project folder. The app prefers a compatible dedicated GPU and can also run on the CPU.
+Requires 64-bit Windows 10 or 11 and Python 3.10 or newer with Tkinter. Setup needs internet access to download dependencies, the dictionary, the server, and the model. Setup stores them in the project folder. Automatic setup uses a dedicated Vulkan GPU when available and CPU otherwise.
 
 ```powershell
 git clone https://github.com/SidK2003/TxtSense.git
@@ -103,14 +105,14 @@ cd TxtSense
 
 Highlight “The experiment was terminated due to insufficient funding.” With local AI enabled, you might see “The experiment stopped because there wasn't enough money.” Choose **Pin** to keep that explanation visible while you look up another passage.
 
-For a second language, try asking **Follow Up** to “Explain that in Spanish.” This changes one reply. Use **Explanation Language** in the tray to change the default for new lookups. AI can misread details, especially in translations and complex passages. Check important details against the source.
+For a second language, try asking **Follow Up** to “Explain that in Spanish.” This changes one reply. Use **Settings → General → Explain in** to change the default for new lookups. AI can misread details, especially in translations and complex passages. Check important details against the source.
 
 ### Selection and shortcuts
 
-- With **Show Buttons on Text Selection**, highlight text and choose **Explain** for a meaning or **Ask** for a question or task. Dictionary-only mode shows just **Explain**.
-- In **Explain Automatically on Text Selection**, selecting text opens the popup automatically. Selections longer than 400 characters are skipped to avoid accidental lookups.
-- Choose **Use Keyboard Shortcuts Only** to turn off both mouse triggers. In any mode, press `Ctrl+Shift+Space` to explain or `Ctrl+Alt+Space` to ask with local AI.
-- Press **`Ctrl+Space`** to switch between **Show Buttons on Text Selection** and **Use Keyboard Shortcuts Only**. If automatic explanations are on, the first press switches to keyboard only. The next press restores the buttons. To turn automatic explanations back on, use the tray menu.
+- With **Show selection buttons**, highlight text and choose **Explain** for a meaning or **Ask** for a question or task. Dictionary-only mode shows just **Explain**.
+- In **Explain automatically**, selecting text opens the popup automatically. Selections longer than 400 characters are skipped to avoid accidental lookups.
+- Choose **Use keyboard shortcuts only** to turn off both mouse triggers. In any mode, press `Ctrl+Shift+Space` to explain or `Ctrl+Alt+Space` to ask with local AI.
+- Press **`Ctrl+Space`** to switch between **Show selection buttons** and **Use keyboard shortcuts only**. If automatic explanations are on, the first press switches to keyboard only. The next press restores the buttons. To turn automatic explanations back on, use the tray menu.
 - The **Explain** button and hotkey use the full selection. If the AI needs more room to explain it, TxtSense asks you to select a shorter passage.
 - For long selections (1,500 characters or more after extra whitespace is removed), TxtSense asks the AI for a short summary in everyday words. Use **Follow Up** to ask about details from the original text, including points the summary skipped.
 
@@ -124,11 +126,11 @@ After you send the first question, the input stays focused. You can draft your n
 
 ### Languages and popups
 
-- Choose **Explanation Language** in the tray. Search 100 options by English or native name, use ↑ and ↓ to choose a result, then press **Enter** or click **Save**. The setting applies to new cards. Other languages bypass the English dictionary and need local AI for fresh answers. Quality varies by model and language. You can request a different language for a single follow-up.
+- Choose **Settings → General → Explain in**. Search 100 options by English or native name, use ↑ and ↓ to choose a result, then press **Enter** or click **Save**. The setting applies to new cards. Other languages bypass the English dictionary and need local AI for fresh answers. Quality varies by model and language. You can request a different language for a single follow-up.
 - **Pin** up to three explanations and continue highlighting text for another lookup. Each card keeps its own history and language until closed. AI requests run one at a time. Closing a card cancels its request. Pinned cards last only until TxtSense exits.
 - AI answers display bold, italics, bullets and headings as they stream. Copy and Save use readable plain text.
 - Hover over an action icon for a second to see its name. Use **Copy Selected Text** to copy your highlight or **Copy Answer** to copy the explanation.
-- Click **Save** to keep the selected text and explanation. Open **Saved Words & Explanations** from the tray to browse saves grouped by date, search the saved text and meanings, or sort alphabetically. Expand an entry to see its source and copy the text or meaning. Choose **Compact** or **Full meanings** to change how much text appears in the list.
+- Click **Save** to keep the selected text and explanation. Open **Saved terms** from the tray to browse saves grouped by date, search the saved text and meanings, or sort alphabetically. Expand an entry to see its source and copy the text or meaning. Choose **Compact** or **Full meanings** to change how much text appears in the list.
 - Click **Follow Up** after a result to send up to four questions or instructions in the same popup. Try “Suggest three alternatives” or “Explain it in simpler words”. The local model uses the selected text and earlier turns as context. With long inputs, it uses the most recent turns that fit. **Copy Answer** and **Save** include completed replies.
 - Click **Retry with AI** to generate a fresh explanation for the current selection. This skips the dictionary and AI cache.
 - In dictionary-only mode, **Retry with AI** and **Follow Up** show a short prompt beside **Set up AI**. Choose **Set up AI** to enable the feature without reinstalling TxtSense.
@@ -136,25 +138,46 @@ After you send the first question, the input stays focused. You can draft your n
 
 ### Tray controls
 
-- Right-click the tray icon to change modes at any time.
-- **AI Model** shows the current file. Choose **Setup AI** to configure local AI. If you move the file, choose **Locate model**. **Disable AI** keeps English dictionary lookups and matching cached answers available. Select English in **Explanation Language** for dictionary-only use.
-- Choose **AI Processing Mode (CPU/GPU)** to switch between CPU and an available GPU without restarting. TxtSense keeps the same model and loads it on the next AI request. On systems with only integrated graphics, CPU is the default. You can try a listed integrated GPU at any time.
-- **Change AI Model** lists GGUFs in the app’s `models` folder and files you’ve set up elsewhere. Choose **Locate** to reconnect a moved file or **Add Model** to browse for another file or download a missing preset. Presets already in the folder appear grayed out. Files you picked yourself are marked **(manually added)**.
-- To quit, choose **Exit** from the tray menu or run `end.bat`.
+[What’s new in TxtSense 1.8.7](CHANGELOG.md#v187)
+
+- Click the magnifying glass to open Settings. Click again to bring the same window forward. Hover to see the selection mode and AI status.
+- Right-click for **Open settings**, **Saved terms**, **Selection mode** or **Exit TxtSense**. Closing Settings with × or Escape leaves TxtSense running.
+- On **General**, change selection behavior, the explanation language or **Start with Windows**. Use Ctrl+Tab to move between tabs. Everyday changes apply immediately.
+
+### Local AI
+
+Open **Settings → Local AI** to manage the engine and model.
+
+- Choose **Set up AI** to configure local AI. If you move the file, choose **Locate model**. **Disable AI** keeps English dictionary lookups and matching cached answers available. Select English under **General → Explain in** for dictionary-only use.
+- Choose **Change** beside **Processing** to switch between CPU and an available GPU without restarting. TxtSense keeps the same model and loads it on the next AI request. On systems with only integrated graphics, CPU is the default. You can try a listed integrated GPU at any time.
+- **Manage models** lists GGUFs in the app’s `models` folder and files you’ve set up elsewhere. Choose **Locate** to reconnect a moved file or **Add model** to browse for another file or download a missing preset. Presets already in the folder appear grayed out. Files you picked yourself are marked **(manually added)**.
+- **Unload model** releases memory after any current answer finishes. The next AI request loads the model again.
 
 Mouse lookups and the Explain and Ask shortcuts skip apps in `excluded_processes` and exclusive fullscreen Direct3D games.
 
+## About and licenses
+
+Open **Settings → About** to see the version and app information. **Third-party licenses** opens a local reader with a list of notices. The version label is informational.
+
 ## Settings
 
-Choose **Advanced Settings (Restart Required)** to open `data/config.json` to change the shortcuts (`hotkey`, `ask_hotkey` and `selection_toggle_hotkey`), excluded apps, or idle timeout. After saving manual edits, choose **Exit** from the tray menu and relaunch TxtSense to apply them. The model unloads after 240 seconds of inactivity by default in both CPU and GPU modes. The tray menu also lets you clear the cache, unload the model, switch between CPU and GPU when available, and enable **Start with Windows**.
+Choose **Settings → General → Advanced settings**. Use Shortcuts to change Explain, Ask and the selection mode shortcut. Leave the selection mode shortcut blank to disable it. Excluded apps accepts one executable name per line. Preferences controls caching, notifications, cursor detection and timeouts. Local AI controls context size, answer limits and temperature. **Restore defaults** resets the form. Click **Save changes**, exit through the tray and reopen TxtSense to apply your changes. **Preferences → Open configuration file** opens `data/config.json` for manual edits.
+
+Each engine launch uses a new access key and a Windows-assigned port on 127.0.0.1. Legacy host and port settings are ignored. TxtSense removes temporary AI logs on unload and retries cleanup on startup. A short error code may remain for troubleshooting.
+
+Choose **Settings → About → Report AI response by email** to open a support dialog. You can copy the address or open a draft containing only the recipient and subject. You choose what to include and whether to send it.
+
+The model unloads after 240 seconds of inactivity by default in both CPU and GPU modes. Open **Settings → Storage** to see the cache size and entry count. **Clear cache** asks for confirmation and keeps your saved terms.
 
 The selection toggle is global. If you use `Ctrl+Space` in another app, set `"selection_toggle_hotkey": "Ctrl+Alt+B"` or disable the toggle with `"selection_toggle_hotkey": ""`. If Windows cannot register the toggle, the tray menu still works. Explain and Ask take priority over a conflicting toggle shortcut.
 
-TxtSense stores the active model in `model_path` and remembers previously configured files in `known_models`. The tray updates `ai_enabled` when you enable or disable AI. The `ai_hint_seen` setting records whether TxtSense has shown the first dictionary-miss explanation. [Example configuration](config.example.json)
+TxtSense stores the active model in `model_path` and remembers previously configured files in `known_models`. TxtSense updates `ai_enabled` when you enable or disable AI. The `ai_hint_seen` setting records whether TxtSense has shown the first dictionary-miss explanation. [Example configuration](config.example.json)
 
 `max_tokens` sets the reply limit for the initial explanation. `follow_up_max_tokens` sets the limit for each follow-up reply. Both default to 480 tokens. If a reply is cut off, TxtSense retries once with up to twice the limit if space permits. The 4,096-token context includes the prompt, selection, conversation history and answer. The first upgrade replaces saved values matching the former defaults (120, 240, 2,048 and 150 seconds) with the new defaults.
 
-Saved terms and their window preferences are stored locally in `data/saved_terms.db`. The saved list is independent of the AI cache and stays in the installation folder if you uninstall the app. AI cache entries match the full selection, including capitalization, along with the configured model and lookup prompt. Extra spaces and line breaks are ignored. If an older build cached a partial reply, choose **Retry with AI** for that selection or **Clear Cache** from the tray menu.
+Windows encrypts saved selections, answers, sources and AI cache content for your current Windows account. On first launch, this build converts existing local databases in place. If conversion fails, the original records remain and the app retries on restart. Use the same Windows profile to reopen encrypted records. Older builds cannot read the converted databases. Save dates and window preferences remain visible.
+
+Saved terms and their window preferences are stored locally in `data/saved_terms.db`. The saved list is independent of the AI cache and stays in the installation folder if you uninstall the app. AI cache entries match the full selection, including capitalization, along with the configured model and lookup prompt. Extra spaces and line breaks are ignored. If an older build cached a partial reply, choose **Retry with AI** for that selection or **Settings → Storage → Clear cache**.
 
 When running from source, use `powershell -ExecutionPolicy Bypass -File .\run.ps1` for console output.
 

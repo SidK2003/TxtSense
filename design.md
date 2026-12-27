@@ -126,11 +126,20 @@ serif text belongs to the example document.
   12pt input and 12pt list entries. Support English and native names. Check
   glyphs, line height and clipping with non-Latin scripts.
 - [Setup](src/first_run.py) uses dark ttk controls with labeled groups,
-  checkboxes, radio buttons and progress feedback. Primary buttons use
+  checkboxes, radio buttons and progress feedback. The AI processing dropdown
+  uses `BG_HEADER` and `TEXT_PRIMARY` for its field and list, with a visible
+  focus outline. Primary buttons use
   `BG_SELECTION` with `#526976` hover. Preserve the Windows high-contrast
   fallback and [system frame and motion preferences](src/windows_theme.py).
-- [Tray](src/tray.py) and system dialogs use familiar Windows conventions.
-  Keep checked options, disabled states and separators meaningful. Reuse
+- [Settings](src/settings_ui.py) opens in a single window. Keep the four tabs
+  in a stable footprint, with a brass underline. Dark tabs and buttons use a
+  background change or solid border for focus. Avoid dotted focus rectangles.
+  Use thin rules between rows, controls aligned on the right and point-sized
+  selection indicators. Keep full model and device names in the pickers.
+  Mark Advanced settings as requiring a restart.
+- [Tray](src/tray.py) uses a native Windows menu. Keep Open settings as the
+  default, followed by Saved terms, Selection mode and a separated Exit.
+  Show status on hover and radio marks in the mode submenu. Reuse
   [the app artwork](assets/new%20symbol.png) through [app_icon.py](src/app_icon.py)
   for the tray and windows. Keep native file pickers and confirmation dialogs.
 

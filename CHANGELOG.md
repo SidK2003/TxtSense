@@ -1,5 +1,30 @@
 # Changelog
 
+## v1.8.7
+
+- Replaced dotted focus outlines on dark buttons and tabs with a background change or solid border.
+- Fixed the pale AI processing dropdown in dark setup windows, including when reopening setup.
+- AI setup defaults to Vulkan on compatible dedicated GPUs and CPU otherwise. Integrated Vulkan and CUDA remain selectable. Saved processing choices are preserved.
+- Setup explains when downloads are reused and where GGUF files are stored.
+- Updated the email address for AI response reports.
+
+## v1.8.6
+
+- Routine launches are silent. Settings shows the active GPU backend. Invalid advanced preferences fall back to defaults, and lookup failures keep technical details out of the reading card.
+- Click the tray icon to open Settings. General, Local AI, Storage and About group everyday controls in one window. Right-click for settings, saved terms, selection mode and exit.
+- Confirm before clearing the AI cache. Manual unload waits for the current answer to finish.
+
+## v1.8.5
+
+- Each local AI launch uses a fresh key and a Windows-assigned loopback port. Temporary server logs are removed on unload, with a cleanup retry on startup.
+- Protect saved text and cached AI answers with Windows account encryption. Existing databases upgrade in place and require this build or newer to read.
+- Report AI replies from the tray with a user-controlled email draft. No text is attached automatically.
+- Verify all four model download presets by SHA-256, including the command-line 0.8B option and files reused by the downloader.
+- Open About TxtSense and read third-party licenses directly from the tray. The version label stays disabled.
+- Edit shortcuts, excluded apps, preferences and local AI settings in the new Advanced Settings window. The tray still offers direct access to the configuration file.
+- Choose CPU, Vulkan or CUDA during setup. Review the optional CUDA download and choose an available alternative. Setup verifies new preset model downloads and checks managed CUDA files. Older CUDA builds may need a new download.
+- Local AI uses updated instructions and checks for specific English phrases while streaming and reading cached answers. A quoted phrase can trigger the filter. Offline dictionary answers stay unchanged. AI explanations cached under the previous instructions will be regenerated on demand.
+
 ## v1.8.0
 
 **Quick Meaning Finder is now TxtSense**

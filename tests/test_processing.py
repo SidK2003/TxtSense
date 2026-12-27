@@ -3,16 +3,14 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, patch
-
-import pystray
+from unittest.mock import patch
 
 from src.ai_setup import select_engine
 from src.config import AppConfig, load_config, save_user_config
 from src.gpu_check import GPU, parse_devices, preferred_gpu
 from src.llm_server import gpu_offload_verified
 from src.main import QuickMeaningApp
-from src.tray import TrayController
+from src.settings_ui import device_choices
 
 
 INTEGRATED = GPU("AMD Radeon(TM) Graphics", "Vulkan0", True)
@@ -33,7 +31,25 @@ Available devices:
         self.assertIsNone(preferred_gpu(AppConfig(), [INTEGRATED]))
         cfg = AppConfig(gpu_name=INTEGRATED.name, gpu_device="Vulkan1")
         self.assertEqual(preferred_gpu(cfg, devices), INTEGRATED)
+        self.assertEqual(preferred_gpu(cfg, [INTEGRATED]), INTEGRATED)
         self.assertIsNone(preferred_gpu(cfg, [DEDICATED]))
+
+    def test_vulkan_default_and_explicit_cuda(self):
+        from scripts import download_llm
+
+        cuda = GPU("NVIDIA", "CUDA0")
+        vulkan = GPU("NVIDIA", "Vulkan1")
+        devices = [cuda, INTEGRATED, vulkan]
+        self.assertEqual(preferred_gpu(AppConfig(), devices), vulkan)
+        self.assertEqual(preferred_gpu(AppConfig(gpu_name=cuda.name), devices), vulkan)
+        saved = AppConfig(gpu_name=cuda.name, gpu_device=cuda.device)
+        self.assertEqual(preferred_gpu(saved, devices), cuda)
+        self.assertIsNone(preferred_gpu(saved, [vulkan]))
+        self.assertIsNone(preferred_gpu(AppConfig(), [cuda]))
+        for cards, expected in ((devices, "vulkan"), ([INTEGRATED], "cpu"), ([cuda], "cpu"), ([], "cpu")):
+            with patch.object(download_llm, "detect_gpus", return_value=cards):
+                self.assertEqual(download_llm.resolve_backend("auto"), expected)
+                self.assertEqual(download_llm.resolve_backend("cuda"), "cuda")
 
     def test_device_changes_and_mode_round_trip(self):
         cfg = AppConfig(gpu_layers=0)
@@ -61,22 +77,15 @@ Available devices:
         self.assertFalse(gpu_offload_verified(log.replace("23/", "0/"), "Vulkan1"))
         self.assertFalse(gpu_offload_verified(log.replace("1211.05", "0.00"), "Vulkan1"))
 
-    def test_tray_device_actions_and_cpu_only(self):
-        tray = TrayController.__new__(TrayController)
-        tray._get_gpus = lambda: [DEDICATED, INTEGRATED]
-        tray._get_selected_gpu = lambda: DEDICATED
-        tray._on_select_mode = Mock()
-        items = list(pystray.Menu(tray._mode_items))
-        self.assertEqual([item.checked for item in items], [True, False, False])
-        items[1](None)
-        tray._on_select_mode.assert_called_with(INTEGRATED)
-        items[2](None)
-        tray._on_select_mode.assert_called_with(None)
-        tray._get_gpus = lambda: []
-        tray._get_selected_gpu = lambda: None
-        cpu, unavailable = list(pystray.Menu(tray._mode_items))
-        self.assertTrue(cpu.checked)
-        self.assertFalse(unavailable.enabled)
+    def test_settings_device_choices_and_cpu_only(self):
+        items = list(device_choices([DEDICATED, INTEGRATED], DEDICATED))
+        self.assertEqual([item[2] for item in items], [True, False, False])
+        self.assertIn(DEDICATED.device, items[0][0])
+        self.assertEqual([item[1] for item in items], [DEDICATED, INTEGRATED, None])
+        self.assertEqual(list(device_choices([], None)), [("CPU", None, True)])
+        twin = GPU(DEDICATED.name, "Vulkan2")
+        first, second, _ = device_choices([DEDICATED, twin], None)
+        self.assertNotEqual(first[0], second[0])
 
     def test_source_download_detected_without_a_settings_file(self):
         with TemporaryDirectory() as tmp:

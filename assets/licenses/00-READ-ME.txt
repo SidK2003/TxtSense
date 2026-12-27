@@ -1,0 +1,22 @@
+TxtSense for Windows
+
+Choose a document from the list above to read its license offline.
+
+Dictionary
+Open English WordNet 2025 and Princeton WordNet provide the English dictionary.
+See the WordNet license and notice files for attribution and terms.
+
+Desktop application
+Python and Tk provide the runtime and interface. TxtSense also uses Pillow,
+pystray, six and comtypes. PyInstaller packages the Windows executable.
+The pystray menu library is licensed under the GNU Lesser General Public
+License, version 3 or later. See pystray-COPYING.LGPL.txt and pystray-COPYING.txt.
+
+Local AI
+The CPU and Vulkan engines use llama.cpp and LLVM OpenMP. Other components
+are listed in the llama-* notices. NVIDIA CUDA is an optional download.
+Its terms are in NVIDIA-CUDA-12.4.txt.
+
+The optional Qwen3.5 presets converted to GGUF by Unsloth are distributed
+under the Apache License 2.0. Models selected from your own files may have
+different terms.

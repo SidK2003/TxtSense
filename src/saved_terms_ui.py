@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 import sqlite3
 from textwrap import shorten
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 from typing import Callable
 
 from PIL import Image, ImageDraw, ImageTk
@@ -17,7 +17,7 @@ from .saved_terms import SavedTerm, SavedTermsStore, SavedTermsView
 from .ui_style import (
     ACTION_FONT, BG_BUTTON, BG_BUTTON_HOVER, BG_CARD, BG_HEADER, BODY_FONT,
     BRASS, FIELD_EDGE, FOCUS_RING, HINT_FONT, QUESTION_FONT, SEMIBOLD, TITLE_FONT,
-    SAVED_CARD_BORDER, TEXT_MUTED, TEXT_PRIMARY, add_vertical_scrollbar,
+    SAVED_CARD_BORDER, TEXT_MUTED, TEXT_PRIMARY, add_vertical_scrollbar, dialog_style,
 )
 
 
@@ -47,11 +47,13 @@ def _date_label(day: date, today: date) -> str:
     return f"{day.day} {day:%b %Y}"
 
 
-def _button(parent: tk.Misc, text: str, command: Callable[[], None], **style) -> tk.Button:
+def _button(parent: tk.Misc, text: str, command: Callable[[], None], **style) -> tk.Button | ttk.Button:
+    if not style:
+        return ttk.Button(parent, text=text, command=command, style=dialog_style(parent, "Action"),
+                          padding=(8, 4), cursor="hand2")
     return tk.Button(
         parent, text=text, command=command, fg=TEXT_PRIMARY, activeforeground=TEXT_PRIMARY,
-        activebackground=BG_BUTTON_HOVER, bd=0, highlightcolor=FOCUS_RING, highlightthickness=1,
-        highlightbackground=BG_HEADER, cursor="hand2",
+        activebackground=BG_BUTTON_HOVER, bd=0, cursor="hand2",
         **{"bg": BG_BUTTON, "font": ACTION_FONT, "padx": 8, "pady": 4, **style},
     )
 
