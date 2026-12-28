@@ -296,6 +296,14 @@ def check_processing_colors(root):
         box = find_box(root)
         window = box.winfo_toplevel()
         try:
+            if not window.winfo_ismapped():
+                window.wait_visibility()
+            cache = box.master.children["cache_enabled"]
+            window.update_idletasks()
+            assert cache.winfo_ismapped()
+            assert cache.instate(["selected"]) == (len(results) == 1)
+            cache.invoke()
+            assert cache.instate(["selected"]) != (len(results) == 1)
             style = ttk.Style(box)
             def color(option, *states):
                 return style.lookup(box["style"], option, ("readonly", *states))
@@ -321,7 +329,9 @@ def check_processing_colors(root):
           patch.object(first_run, "STORE_PREVIEW", True)):
         for devices in ([], [GPU("AMD", "Vulkan1", True)], [GPU("AMD", "Vulkan1")]):
             root.after(40, inspect)
-            first_run.run_first_setup(first_run.AppConfig(), parent=root, devices=devices)
+            cfg = first_run.AppConfig(cache_enabled=len(results) == 1)
+            first_run.run_first_setup(cfg, parent=root, devices=devices)
+            assert cfg.cache_enabled == (len(results) == 2)  # Closing discards the edit.
     assert len(results) == 3
     for result, label in zip(results, ("CPU", "CPU", "Vulkan1")):
         readonly, selected, *colors = result
@@ -1075,7 +1085,7 @@ assert config.REGISTERED_INSTALL_FOLDER is None
 config.update_user_config({"ai_enabled": True, "auto_float_button": False,
                            "instant_explain_mode": True, "host": "example.invalid"})
 cfg = config.load_config()
-assert not cfg.ai_enabled and cfg.cache_enabled
+assert not cfg.ai_enabled and not cfg.cache_enabled
 assert not cfg.auto_float_button and not cfg.instant_explain_mode
 assert cfg.host == "127.0.0.1"
 assert cfg.hotkey == "Ctrl+Shift+Space"
@@ -1120,6 +1130,7 @@ with (patch.object(distribution, "package_root", return_value=root),
     app.return_value.shutdown.assert_called_once()
     lock.return_value.release.assert_called_once()
     assert (root / "data/config.json").is_file()
+    assert not main.load_config(prepare_environment=False).cache_enabled
     assert not list(root.rglob("*.exe"))
 """
         with TemporaryDirectory() as folder:

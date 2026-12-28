@@ -40,7 +40,7 @@
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>   | **[Ask](#quick-ask)** a question about the selection using local AI.                                                   |
 | <kbd>Ctrl</kbd> + <kbd>Space</kbd>                    | **Switch** between selection buttons and keyboard-only mode.                                                           |
 
-English explanations check the built-in dictionary and previously cached answers before loading the model. Ask starts loading the model while you type. All lookups run on your PC.
+English explanations check the built-in dictionary first. If caching is on, TxtSense also checks for a matching answer before loading the model. Ask starts loading the model while you type. All lookups run on your PC.
 
 ## Setup
 
@@ -136,10 +136,10 @@ After you send the first question, the input stays focused. You can draft your n
 
 ### Tray controls
 
-[What’s new in TxtSense 1.8.7](CHANGELOG.md#v187)
+[What’s new in TxtSense 1.8.9](CHANGELOG.md#v189)
 
 - Click the tray icon for Settings. Right-click for **Open settings**, **Saved terms**, **Selection mode** and **Exit TxtSense**. Hover to see the selection mode and local AI status.
-- **Settings → Local AI** shows the current model. Choose **Set up AI** to configure local AI. If you move the file, choose **Locate model**. **Disable AI** keeps English dictionary lookups and matching cached answers available. Select English in **General → Explain in** for dictionary-only use.
+- **Settings → Local AI** shows the current model. Choose **Set up AI** to configure local AI. If you move the file, choose **Locate model**. **Disable AI** keeps English dictionary lookups available. Matching cached answers remain available if caching is on. Select English in **General → Explain in** for dictionary-only use.
 - Under **Local AI**, choose **Change** beside Processing to switch between CPU and an available GPU without restarting. TxtSense keeps the same model and loads it on the next AI request. On systems with only integrated graphics, CPU is the default. You can try a listed integrated GPU at any time.
 - **Manage models** lists GGUFs in the app’s `models` folder and files you’ve set up elsewhere. Choose **Locate** to reconnect a moved file or **Add Model** to browse for another file or download a missing preset. Presets already in the folder appear grayed out. Files you picked yourself are marked **(manually added)**.
 - Use **Storage** to review the AI cache or clear it while keeping saved terms.
@@ -152,9 +152,17 @@ Choose **Settings → About** to see the version and app information. **Third-pa
 
 ## Settings
 
+### Shortcuts and the AI cache in 1.8.9
+
+If Windows cannot register Explain, Ask or Switch selection mode, **Settings → General** lists the affected shortcuts. The tray tooltip also flags a conflict. Choose **Advanced settings → Shortcuts**, change the combination, save, exit from the tray and reopen TxtSense. Other available shortcuts keep working. Ask requires local AI.
+
+New profiles start with caching off. During AI setup, select **Keep AI explanations on this PC for faster lookups** to enable it. The choice applies when setup succeeds. Command-line setup offers the same choice. Upgrades keep the previous setting, including the earlier default of on for older profiles without a saved choice.
+
+**General → Advanced settings → Preferences → Cache explanations locally** controls `cache_enabled`. After editing Advanced settings, save and restart TxtSense. Turning caching off stops reuse and storage of explanations. To delete old entries, choose **Settings → Storage → Clear cache** and confirm. This works even when caching is off. Saved terms stay intact. Ask and follow-ups bypass the cache.
+
 In the Microsoft Store build, **Start with Windows** is off by default. Enable it in **Settings → General** to run at sign-in. If you disable it in Windows, use Settings > Apps > Startup to enable it again. **General → Advanced settings** opens an in-app editor for shortcuts, excluded executable names, selection and cache preferences, timeouts and local AI generation. Save, exit from the tray and reopen TxtSense to apply changes. Host, server executable and engine paths stay managed by the package.
 
-In the standalone edition, choose **General → Advanced settings** to open `data/config.json` to change the shortcuts (`hotkey`, `ask_hotkey` and `selection_toggle_hotkey`), excluded apps, or idle timeout. After saving manual edits, choose **Exit TxtSense** from the tray menu and relaunch TxtSense to apply them. The model unloads after 240 seconds of inactivity by default in both CPU and GPU modes. Use **Local AI → Unload model** to free memory immediately.
+In the standalone edition, choose **General → Advanced settings → Preferences → Open configuration file** to open `data/config.json` to change the shortcuts (`hotkey`, `ask_hotkey` and `selection_toggle_hotkey`), excluded apps, or idle timeout. After saving manual edits, choose **Exit TxtSense** from the tray menu and relaunch TxtSense to apply them. The model unloads after 240 seconds of inactivity by default in both CPU and GPU modes. Use **Local AI → Unload model** to free memory immediately.
 
 The selection toggle is global. If you use `Ctrl+Space` in another app, set `"selection_toggle_hotkey": "Ctrl+Alt+B"` or disable the toggle with `"selection_toggle_hotkey": ""`. If Windows cannot register the toggle, the tray menu still works. Explain and Ask take priority over a conflicting toggle shortcut.
 

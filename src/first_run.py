@@ -436,6 +436,18 @@ def run_first_setup(
             acceleration, text=hint,
             style="SetupHint.TLabel", wraplength=text_wrap,
         ).grid(sticky="w")
+    cache_choice = tk.BooleanVar(window, config.cache_enabled)
+    cache_button = ttk.Checkbutton(
+        acceleration, name="cache_enabled", variable=cache_choice,
+        text="Keep AI explanations on this PC for faster lookups",
+    )
+    cache_button.grid(sticky="w", pady=(8, 2))
+    controls.append(cache_button)
+    ttk.Label(
+        acceleration, text=(("Windows protects the cache. " if STORE_PREVIEW else "") +
+                            "Ask and follow-ups are excluded. Clear entries in Settings → Storage."),
+        style="SetupHint.TLabel", wraplength=text_wrap,
+    ).grid(sticky="w")
     update_method()
     if choose_folder:
         ai_page.grid_remove()
@@ -454,7 +466,7 @@ def run_first_setup(
     completed_root = None
 
     def prepare(root: Path, preset: str, path: Path, selected_gpu: GPU | None, selection_mode: str,
-                download_cuda: bool) -> None:
+                download_cuda: bool, cache_enabled: bool) -> None:
         last_message = None
 
         def report(file_name: str, downloaded: int = 0, total: int = 0) -> None:
@@ -468,7 +480,7 @@ def run_first_setup(
             events.put(("progress", (file_name, downloaded, total)))
 
         try:
-            candidate = replace(config)
+            candidate = replace(config, cache_enabled=cache_enabled)
             if choose_folder:
                 report("Preparing the installation folder")
                 root.mkdir(parents=True, exist_ok=True)
@@ -675,7 +687,8 @@ def run_first_setup(
         progress.configure(mode="indeterminate")
         progress.start(16)
         worker = Thread(
-            target=prepare, args=(root, preset, Path(local_file.get()), selected_gpu, mode.get(), download_cuda),
+            target=prepare, args=(root, preset, Path(local_file.get()), selected_gpu, mode.get(), download_cuda,
+                                  cache_choice.get() if preset != "skip" else config.cache_enabled),
             name="AISetup",
         )
         worker.start()

@@ -31,7 +31,6 @@ FLOAT_BUTTON_TIMEOUT_MS = (
 REQUIRE_IBEAM_CURSOR = (
     True  # Only trigger auto-button when cursor looks like text selection (IDC_IBEAM)
 )
-CACHE_ENABLED = True  # Cache valid answers in data/cache.db for < 5 ms repeat lookups
 GPU_LAYERS = 99  # 99 = GPU acceleration, 0 = CPU-only (0 MB VRAM)
 CONTEXT_SIZE = 4096
 MODEL_PATH = "models/Qwen3.5-2B-Q4_K_M.gguf"
@@ -44,6 +43,7 @@ from dataclasses import replace
 import os
 from pathlib import Path
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -104,7 +104,6 @@ class QuickMeaningApp:
                 "instant_explain_mode": INSTANT_EXPLAIN_MODE,
                 "float_button_timeout_ms": FLOAT_BUTTON_TIMEOUT_MS,
                 "require_ibeam_cursor": REQUIRE_IBEAM_CURSOR,
-                "cache_enabled": CACHE_ENABLED,
                 "gpu_layers": GPU_LAYERS,
                 "context_size": CONTEXT_SIZE,
                 "model_path": ("models/" + MODEL_PRESETS["qwen3.5-4b"]["filename"]
@@ -121,10 +120,13 @@ class QuickMeaningApp:
         if self.config.ai_enabled:
             self._restore_processing_mode()
 
+        self._cache_lock = threading.Lock()
+        self._cache_open_failed = False
+        self._cleared_through = 0
         self.cache = None
         if STORE_PREVIEW:
-            import sqlite3
             from .protected_storage import ProtectedCache, ProtectedTerms
+            self._cache_factory = ProtectedCache
             saved_terms = ProtectedTerms(DATA_DIR / "saved_terms.db")
             if self.config.cache_enabled:
                 try:
@@ -132,6 +134,7 @@ class QuickMeaningApp:
                 except (OSError, sqlite3.Error):
                     print("Protected cache unavailable. Continuing without caching.")
         else:
+            self._cache_factory = DefinitionCache
             saved_terms = SavedTermsStore(DATA_DIR / "saved_terms.db")
             if self.config.cache_enabled:
                 self.cache = DefinitionCache(self.config.cache_path)
@@ -172,6 +175,8 @@ class QuickMeaningApp:
             on_key_down=self.popup.post_dismiss_on_key,
             ask_hotkey=self._ask_shortcut(),
             additional_hotkey=self._selection_shortcut(),
+            on_conflicts=lambda failed: self.popup.post_callback(
+                lambda: self._shortcut_status_changed(failed)),
         )
         self.mouse_monitor = MouseSelectionMonitor(
             on_selection_candidate=self._on_selection_candidate,
@@ -239,7 +244,7 @@ class QuickMeaningApp:
         if (
             self.tray is not None
             and self.config.tray_notifications
-            and self._notify_on_start
+            and self._notify_on_start and not self.hotkey_listener.conflicts
         ):
             self.tray.notify(self._build_startup_notification())
 
@@ -269,8 +274,9 @@ class QuickMeaningApp:
         if self.tray is not None:
             self.tray.stop()
         self.server.shutdown()
-        if self.cache is not None:
-            self.cache.close()
+        with self._cache_lock:
+            if self.cache is not None:
+                self.cache.close()
         self.popup.stop()
 
     # -----------------------------------------------------------------------
@@ -328,7 +334,17 @@ class QuickMeaningApp:
             return "paused"
         return "instant" if self._instant_explain_enabled else "float_button"
 
+    def _shortcut_status_changed(self, failed: tuple[str, ...]) -> None:
+        if self._is_shutting_down or failed != self.hotkey_listener.conflicts:
+            return
+        if failed and self.tray and self.config.tray_notifications:
+            self.tray.notify("Unavailable shortcuts: " + ", ".join(failed) +
+                             ". Open Settings → General → Advanced settings to change them.")
+        self._refresh_tray()
+
     def _tray_ai_status(self) -> str:
+        if self.hotkey_listener.conflicts:
+            return "Shortcut unavailable · Open settings"
         if self._model_switch_status:
             return "AI busy"
         if not self.config.ai_enabled:
@@ -366,6 +382,8 @@ class QuickMeaningApp:
             )
             if self.tray is not None and self.config.tray_notifications:
                 self.tray.notify(
+                    "Keyboard shortcuts only. Check unavailable shortcuts in Settings."
+                    if self.hotkey_listener.conflicts else
                     f"Keyboard shortcuts only. Press {self.config.hotkey} to explain selected text."
                 )
         else:
@@ -450,15 +468,18 @@ class QuickMeaningApp:
         try:
             self._dismiss_capture()
             self.server.unload("AI setup")
+            # Advanced settings may have saved a choice pending restart.
+            initial = load_config(prepare_environment=False).cache_enabled
             run_first_setup(
-                replace(self.config), parent=self.popup.root, apply_ai=self._apply_ai,
+                replace(self.config, cache_enabled=initial), parent=self.popup.root,
+                apply_ai=lambda candidate: self._apply_ai(candidate, setup_cache=initial),
                 enable_gpu=enable_gpu, add_model=add_model, locate=locate, devices=self._gpus or None,
             )
         finally:
             self._model_switch_status = None
             self._refresh_tray()
 
-    def _apply_ai(self, candidate: AppConfig) -> None:
+    def _apply_ai(self, candidate: AppConfig, *, setup_cache: bool | None = None) -> None:
         """Commit only AI preferences, preserving tray edits made during setup."""
         with self._model_lock, self._shutdown_lock:
             if self._is_shutting_down:
@@ -466,7 +487,15 @@ class QuickMeaningApp:
             self._cancel_active_stream()
             self.popup.post_close_streams(self._request_counter)
             self.server.unload("AI settings changed")
-            update_user_config(ai_preferences(candidate))
+            changes = ai_preferences(candidate)
+            if setup_cache is not None:
+                current = load_config(prepare_environment=False).cache_enabled
+                if current == setup_cache:
+                    changes["cache_enabled"] = candidate.cache_enabled
+            update_user_config(changes)
+            if "cache_enabled" in changes:
+                self.config.cache_enabled = candidate.cache_enabled
+                self._cache_open_failed = False
             self.config.ai_enabled = candidate.ai_enabled
             self.config.model_path = candidate.model_path
             self.config.known_models = candidate.known_models
@@ -827,6 +856,35 @@ class QuickMeaningApp:
             daemon=True,
         ).start()
 
+    def _lookup_cache(self):
+        # Called on a worker. AI setup can enable caching without a restart.
+        with self._cache_lock:
+            if not self.config.cache_enabled or self._is_shutting_down or self._cache_open_failed:
+                return None
+            if self.cache is None:
+                try:
+                    self.cache = self._cache_factory(self.config.cache_path)
+                except (OSError, sqlite3.Error):
+                    self._cache_open_failed = True
+                    return None
+            return self.cache
+
+    def cache_storage(self, *, clear=False) -> tuple[int, int]:
+        """Inspect or clear retained entries independently of the lookup preference."""
+        with self._cache_lock:
+            if self.cache is None:
+                stats = DefinitionCache.stored_entries(self.config.cache_path, clear=clear)
+            else:
+                if clear:
+                    self.cache.clear()
+                stats = self.cache.count(), self.cache.size_bytes()
+            if clear:
+                # Include requests already queued but not yet generating.
+                with self._stream_lock:
+                    self._cleared_through = self._request_counter
+            self._cache_open_failed = False
+            return stats
+
     def _run_stream_worker(
         self,
         req_id: int,
@@ -870,8 +928,9 @@ class QuickMeaningApp:
             status_reply = app_status_reply(prompt)
             if status_reply is not None:
                 source = APP_NAME
-            if self.cache is not None and use_lookup_sources:
-                cached = self.cache.get(term, cache_key)
+            cache = self._lookup_cache() if follow_up is None else None
+            if cache is not None and use_lookup_sources:
+                cached = cache.get(term, cache_key)
                 if cancel_event.is_set():
                     return
                 if cached and (not STORE_PREVIEW or not safety.flagged(cached)):
@@ -940,8 +999,11 @@ class QuickMeaningApp:
                 full_answer = "".join(collected).strip()
                 if not full_answer:
                     raise RuntimeError("The model returned an empty answer.")
-                if self.cache is not None and follow_up is None:
-                    self.cache.put(term, cache_key, full_answer)
+                if cache is not None:
+                    with self._cache_lock:
+                        if (req_id > self._cleared_through and self.config.cache_enabled
+                                and not cancel_event.is_set()):
+                            cache.put(term, cache_key, full_answer)
                     self._refresh_tray()
                 self.popup.post_done(req_id, source=source)
 

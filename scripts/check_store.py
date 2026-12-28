@@ -201,7 +201,9 @@ def run_checks(report: Path, model: str | None) -> None:
         raise TimeoutError("No expected UI event")
 
     check_tray(app, log, wait_until)
-    assert app.cache is not None and not app.config.ai_enabled
+    assert app.cache is None and not app.config.cache_enabled and not app.config.ai_enabled
+    assert not app.config.cache_path.exists()
+    log("Fresh profile starts without an AI cache")
     assert app.popup._saved_terms is not None
     assert not app.tray and not app._ask_shortcut()
     expected = lookup_definition("sunrise")
@@ -351,6 +353,11 @@ def run_checks(report: Path, model: str | None) -> None:
             assert saved.hotkey == "Ctrl+Shift+J" and saved.temperature == 0.25
             assert saved.idle_unload_seconds == 125 and not saved.ai_enabled
             log("Advanced Settings window, shortcut, generation and timeout save/reload OK")
+        if not model:
+            # Explicitly opt the disposable dictionary-only test profile into storage.
+            config.update_user_config({"cache_enabled": True})
+            app.config.cache_enabled = True
+            assert app._lookup_cache() is not None
         app.cache.put("storage probe", "preview model", "protected answer")
         assert app.cache.get("storage probe", "preview model") == "protected answer"
         for path in (app.config.cache_path, popup._saved_terms.path):
@@ -389,9 +396,10 @@ def check_inference(app, model, log, wait_until):
         log(f"Testing {label}")
         candidate = prepare_ai(app.config, config.APP_ROOT, "local", model, device,
                                lambda *args: None, Event(), manually_added=True)
-        app._apply_ai(candidate)
+        candidate.cache_enabled = True
+        app._apply_ai(candidate, setup_cache=app.config.cache_enabled)
         restored = config.load_config(prepare_environment=False)
-        assert restored.ai_enabled and restored.model_path == model and model in restored.manual_models
+        assert restored.cache_enabled and restored.ai_enabled and restored.model_path == model and model in restored.manual_models
         assert restored.server_exe == candidate.server_exe
         assert restored.server_exe.parent == (config.CUDA_DIR if backend == "cuda" else config.RUNTIME_DIR / backend)
         assert restored.gpu_device == candidate.gpu_device
@@ -454,11 +462,13 @@ def check_inference(app, model, log, wait_until):
     assert not app._ask_shortcut()
     assert app.cache.count() > 0
     settings.select(2)
+    wait_until(lambda: str(settings.clear["state"]) == "normal")
     from tkinter import messagebox
     confirm = messagebox.askyesno
     try:
         messagebox.askyesno = lambda *args, **kwargs: True
         settings.clear.invoke()
+        wait_until(lambda: not settings._cache_busy)
         assert str(settings.clear["state"]) == "disabled"
     finally:
         messagebox.askyesno = confirm

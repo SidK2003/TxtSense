@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.8.9
+
+- Upgrades retain valid excluded apps and working shortcuts when another saved entry is invalid. Explain and Ask take priority over a conflicting selection toggle.
+- Clearing the cache still blocks earlier replies from being saved if Windows cannot reclaim the database space immediately.
+- AI setup offers optional local caching. New profiles start with caching off. Upgrades keep the existing choice.
+- Settings → Storage shows retained entries and allows clearing the cache while caching is off. Clearing preserves saved terms and prevents a reply already in progress from refilling the cache.
+- Settings → General identifies unavailable shortcuts. The tray flags conflicts and other working shortcuts remain available.
+
 ## v1.8.7
 
 - Replaced dotted focus outlines on dark buttons and tabs with a background change or solid border.

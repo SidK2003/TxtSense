@@ -85,7 +85,7 @@ class AppConfig:
     instant_explain_mode: bool = False
     float_button_timeout_ms: int = 3500
     require_ibeam_cursor: bool = True
-    cache_enabled: bool = True
+    cache_enabled: bool = False
     tray_notifications: bool = True
 
     known_models: tuple[Path, ...] = ()
@@ -173,6 +173,9 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
         with open(USER_CONFIG_FILE, "r", encoding="utf-8") as f:
             saved = json.load(f)
         _rename_instant_mode_setting(saved)
+        # Before 1.8.9 a missing preference meant caching was enabled.
+        if "cache_enabled" not in saved:
+            merged_data["cache_enabled"] = True
         merged_data.update(saved)
 
     if STORE_PREVIEW:
@@ -226,7 +229,7 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
     if "require_ibeam_cursor" in merged_data:
         cfg.require_ibeam_cursor = bool(merged_data["require_ibeam_cursor"])
     if "cache_enabled" in merged_data:
-        cfg.cache_enabled = bool(merged_data["cache_enabled"])
+        cfg.cache_enabled = merged_data["cache_enabled"] is True
     if "tray_notifications" in merged_data:
         cfg.tray_notifications = bool(merged_data["tray_notifications"])
     if "ai_enabled" in merged_data:
@@ -312,6 +315,9 @@ def update_user_config(changes: dict, *, config_file: Path = USER_CONFIG_FILE) -
     saved = {"_note": CONFIG_RESTART_NOTE}
     if config_file.exists():
         saved.update(json.loads(config_file.read_text(encoding="utf-8")))
+    else:
+        # A partial write may be the very first action in a fresh profile.
+        saved["cache_enabled"] = False
     if saved.get("_note") == CONFIG_RESTART_NOTE.replace(APP_NAME, LEGACY_NAME):
         saved["_note"] = CONFIG_RESTART_NOTE
     saved.update(changes)

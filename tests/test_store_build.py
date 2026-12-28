@@ -151,6 +151,54 @@ class StoreBuildTests(unittest.TestCase):
                 if key != "excluded_processes":
                     self.assertEqual(getattr(restored, key), value)
 
+    def test_store_upgrade_preserves_valid_exclusions_and_lookup_shortcuts(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from src import config
+
+        with TemporaryDirectory() as directory, patch.object(config, "STORE_PREVIEW", True):
+            path = Path(directory) / "config.json"
+            config.update_user_config({
+                "excluded_processes": [" Private.EXE ", "badname", None, "private.exe", "Other.exe"],
+                "hotkey": "Ctrl+Space", "ask_hotkey": "Ctrl+Alt+F",
+            }, config_file=path)
+            with patch.object(config, "USER_CONFIG_FILE", path):
+                restored = config.load_config(prepare_environment=False)
+            self.assertEqual(restored.excluded_processes, ("private.exe", "other.exe"))
+            self.assertEqual(restored.hotkey, "Ctrl+Space")
+            self.assertEqual(restored.ask_hotkey, "Ctrl+Alt+F")
+            self.assertEqual(restored.selection_toggle_hotkey, "")
+
+    def test_shortcut_conflicts_only_disable_the_conflicting_toggle(self):
+        from src.store_settings import preferences
+
+        for toggle in ("Control+Space", "Ctrl+Alt+F"):
+            data = {"hotkey": "Ctrl+Space", "ask_hotkey": "Ctrl+Alt+F",
+                    "selection_toggle_hotkey": toggle}
+            with self.subTest(toggle=toggle):
+                self.assertEqual(preferences(data), {**data, "selection_toggle_hotkey": ""})
+                with self.assertRaises(ValueError):
+                    preferences(data, strict=True)
+
+    def test_duplicate_lookup_keys_preserve_unrelated_toggle(self):
+        from src.store_settings import preferences
+
+        data = {"hotkey": "Ctrl+K", "ask_hotkey": "Control+K", "selection_toggle_hotkey": "Alt+G"}
+        self.assertEqual(preferences(data), {"hotkey": "Ctrl+K", "selection_toggle_hotkey": "Alt+G"})
+        with self.assertRaises(ValueError):
+            preferences(data, strict=True)
+
+    def test_bad_entries_do_not_reset_unrelated_settings(self):
+        from src.store_settings import preferences
+
+        data = {"hotkey": None, "ask_hotkey": "Ctrl+Alt+F", "selection_toggle_hotkey": "Alt+G"}
+        self.assertEqual(preferences(data), {"ask_hotkey": "Ctrl+Alt+F", "selection_toggle_hotkey": "Alt+G"})
+        mixed = {"excluded_processes": ["private.exe", "badname"]}
+        self.assertEqual(preferences(mixed)["excluded_processes"], ["private.exe"])
+        with self.assertRaises(ValueError):
+            preferences(mixed, strict=True)
+        self.assertEqual(preferences({"excluded_processes": []})["excluded_processes"], [])
+
     def test_invalid_settings_cannot_break_launch(self):
         from src.store_settings import preferences
         for key, value in [("hotkey", "Ctrl+Alt+Space"), ("ask_hotkey", "Control+Shift+Space"),

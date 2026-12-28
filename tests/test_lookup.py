@@ -49,7 +49,13 @@ class LookupTests(unittest.TestCase):
 
     def setUp(self):
         self.app = QuickMeaningApp.__new__(QuickMeaningApp)
-        self.app.config = AppConfig()
+        self.app.config = AppConfig(cache_enabled=True)
+        self.app._cache_lock = threading.Lock()
+        self.app._cache_open_failed = False
+        self.app._stream_lock = threading.Lock()
+        self.app._request_counter = 1
+        self.app._cleared_through = 0
+        self.app._is_shutting_down = False
         self.app._ai_action = Mock(return_value=None)
         self.app._model_lock = threading.Lock()
         self.app._generation_lock = threading.Lock()
@@ -77,6 +83,56 @@ class LookupTests(unittest.TestCase):
     def cache_model(self):
         from src.llm_client import prompt_key
         return self.model + "|" + prompt_key(self.term, self.app.config.explanation_language)
+
+    def test_clear_during_generation_prevents_late_write(self):
+        self.app.cache.size_bytes = Mock(return_value=0)  # In-memory SQLite has no file.
+        self.app.cache.put("earlier", "model", "answer")
+
+        def generate(*args, **kwargs):
+            yield "Part "
+            self.assertEqual(self.app.cache_storage(clear=True)[0], 0)
+            yield "two"
+
+        with patch.object(self.app.client, "stream_explanation", side_effect=generate):
+            self.lookup()
+        self.app.popup.post_done.assert_called_once()
+        self.assertEqual(self.app.cache.count(), 0)
+        with patch.object(self.app.client, "stream_explanation", return_value=iter(["New answer"])):
+            self.app._run_stream_worker(2, self.term, self.cancel)
+        self.assertEqual(self.app.cache.count(), 1)
+
+    def test_failed_compaction_still_blocks_old_replies_after_clear(self):
+        import sqlite3
+
+        cache = self.app.cache
+        cache.size_bytes = Mock(return_value=0)
+        cache.put("earlier", "model", "answer")
+        # VACUUM attaches a temporary database. Deny just that step after DELETE.
+        cache._conn.set_authorizer(lambda op, *_: sqlite3.SQLITE_DENY if op == sqlite3.SQLITE_ATTACH
+                                   else sqlite3.SQLITE_OK)
+        self.assertEqual(self.app.cache_storage(clear=True), (0, 0))
+        with patch.object(self.app.client, "stream_explanation", return_value=iter(["Old answer"])):
+            self.lookup()
+        self.assertEqual(cache.count(), 0)
+
+    def test_failed_delete_keeps_entries_and_reports_failure(self):
+        import sqlite3
+
+        cache = self.app.cache
+        cache.put("earlier", "model", "answer")
+        cache._conn.execute("PRAGMA query_only=ON")
+        with self.assertRaises(sqlite3.Error):
+            self.app.cache_storage(clear=True)
+        self.assertEqual(cache.count(), 1)
+        self.assertEqual(self.app._cleared_through, 0)
+
+    def test_cache_off_skips_saved_answer_and_new_write(self):
+        self.app.cache.put(self.term, self.cache_model(), "Existing")
+        self.app.config.cache_enabled = False
+        with patch.object(self.app.client, "stream_explanation", return_value=iter(["New answer"])):
+            self.lookup()
+        self.app.popup.post_done.assert_called_once()
+        self.assertEqual(self.app.cache.get(self.term, self.cache_model()), "Existing")
 
     def budgets(self):
         return [json.loads(req.kwargs["body"])["max_tokens"] for req in self.conn.request.call_args_list]
