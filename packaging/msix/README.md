@@ -60,7 +60,7 @@ $makeappx = '.\.cache\sdk\bin\10.0.28000.0\x64\makeappx.exe'
 .\scripts\build_store.ps1 -Python $python -MakeAppx $makeappx
 ```
 
-The build scopes PATH and Tcl/Tk paths and clears inherited Python and Conda overrides. An archive check rejects missing Tk files, unexpected Python native sources and byte mismatches. See .cache/store/native-sources.csv. The package declares [Microsoft's desktop framework](https://learn.microsoft.com/en-us/troubleshoot/cpp/c-runtime-packages-desktop-bridge), Microsoft.VCLibs.140.00.UWPDesktop x64 >= 14.0.33728.0. The Store handles this dependency. For local registration verify it first with Get-AppxPackage Microsoft.VCLibs.140.00.UWPDesktop. The archive check rejects local VC runtime copies. No changes to the direct installer.
+The build scopes PATH and Tcl/Tk paths and clears inherited Python and Conda overrides. An archive check rejects missing Tk files, unexpected Python native sources and byte mismatches. See .cache/store/native-sources.csv. The package declares [Microsoft's desktop framework](https://learn.microsoft.com/en-us/troubleshoot/cpp/c-runtime-packages-desktop-bridge), Microsoft.VCLibs.140.00.UWPDesktop x64 >= 14.0.33728.0. The Store handles this dependency. For local registration verify it first with Get-AppxPackage Microsoft.VCLibs.140.00.UWPDesktop. The archive check rejects local VC runtime copies. For both packages from one checkout, see the [combined build](../../README.md#test-and-build-both-editions).
 
 The output is `dist/store/TxtSense-Preview-x64.msix`. To update an existing local preview of the same app version, pass a higher revision such as `-PreviewRevision 1`. Windows can keep the old registration when both versions match. Release packaging always uses revision zero. The first build downloads the pinned WordNet and engine archives. Building the package requires no CUDA downloads. Keep several GB of local space free for staging and unpacking.
 
@@ -85,4 +85,4 @@ For a separate interactive test after verification, run `Add-AppxPackage -Regist
 
 ## Before publication
 
-Describe the optional GitHub download and NVIDIA driver requirement in the listing and certification notes. Replace the temporary identity with Partner Center values. Complete privacy, AI output safeguards and reporting review, license and redistribution checks for CUDA and other dependencies, clean Windows tests, signed Store update and removal checks, and certification. Remove the preview test entry point before submission.
+Describe the optional GitHub download and NVIDIA driver requirement in the listing and certification notes. Build with `-Release` and confirm the production identity matches Partner Center. Complete privacy, AI output safeguards and reporting review, license and redistribution checks for CUDA and other dependencies, clean Windows tests, signed Store update and removal checks, and certification. The Release audit rejects preview test entry points and standalone updater modules.

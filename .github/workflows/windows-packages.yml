@@ -1,0 +1,60 @@
+name: Check both Windows packages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_msix:
+        description: Also build an unsigned MSIX with the production identity
+        type: boolean
+        default: false
+      upload:
+        description: Save installers and build records as workflow artifacts
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13.2'
+          architecture: x64
+      - name: Prepare isolated build environments and test each edition
+        run: |
+          foreach ($edition in 'exe', 'msix') {
+            $envDir = if ($edition -eq 'exe') { '.cache/windows-build' } else { '.cache/msix-build' }
+            python -I -m venv $envDir
+            if ($LASTEXITCODE) { throw "Cannot create $envDir" }
+            $python = "$envDir/Scripts/python.exe"
+            & $python -I -m pip --isolated install --only-binary=:all: --require-hashes -r packaging/msix/requirements.lock
+            if ($LASTEXITCODE) { throw "Dependency installation failed for $edition" }
+            & $python -B -m scripts.test_windows $edition
+            if ($LASTEXITCODE) { throw "Tests failed for $edition" }
+          }
+      - name: Build and verify local packages
+        env:
+          RELEASE_MSIX: ${{ inputs.release_msix }}
+        run: |
+          $sdk = Get-ChildItem "${env:ProgramFiles(x86)}/Windows Kits/10/bin/*/x64/makeappx.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$sdk) { throw 'Install x64 MakeAppx.' }
+          ./scripts/build_packages.ps1 -MakeAppx $sdk.FullName -Release:($env:RELEASE_MSIX -eq 'true')
+          ./.cache/windows-build/Scripts/python.exe -B -m scripts.check_windows dist/packages/exe
+      - uses: actions/upload-artifact@v6
+        if: github.event_name == 'workflow_dispatch' && inputs.upload
+        with:
+          name: TxtSense-Windows-packages
+          path: dist/packages/
+          if-no-files-found: error

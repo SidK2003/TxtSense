@@ -46,6 +46,10 @@ Local AI uses additional guidance and checks streamed and cached answers for a s
 
 ## Setup
 
+### Microsoft Store (MSIX)
+
+Open TxtSense, accept the dictionary prompt, then click the tray icon and choose **Local AI → Set up AI** to add a model. Windows manages installation, updates and startup tasks. The Store edition keeps its settings, models, cache and Saved Terms in package LocalState. Resetting or uninstalling the package can remove all of them. External GGUF files stay in place. The standalone installer and Store edition have separate profiles and share a single-instance lock. Exit one from the tray before starting the other.
+
 ### Windows installer
 
 1. Click **Download for Windows** at the top of this page.
@@ -203,6 +207,27 @@ The build writes `dist/installTxtSense.exe` and an identical `dist/installQMF.ex
 Use `-OutputDirectory .cache` with the build script to write the installer to `.cache`. Run the Windows tests with `python -m unittest discover -s tests -v`.
 
 The dictionary uses Open English WordNet 2025 and Princeton WordNet. [Attribution and license notices](assets/wordnet/NOTICE.txt)
+
+## Test and build both editions
+
+Both launchers use the same Python modules and version in `src/`. The MSIX launcher selects LocalState before configuration loads. Its CPU and Vulkan engines are package resources. Standalone uses the registered installation folder and can reuse legacy engine layouts. Keep the EXE installer, updater and removal tests separate from Store registration.
+
+For a combined build, use PowerShell 7 with standard x64 CPython 3.13.2, Tk, the x64 VC runtime and Windows SDK MakeAppx. The [Store build guide](packaging/msix/README.md) covers framework requirements, notice checks and disposable registration tests. From the repository root, create both environments once using the same locked dependencies.
+
+```powershell
+foreach ($name in 'windows-build', 'msix-build') {
+    py -3.13 -I -m venv ".cache/$name"
+    & ".cache/$name/Scripts/python.exe" -I -m pip --isolated install --only-binary=:all: --require-hashes -r packaging/msix/requirements.lock
+}
+./.cache/windows-build/Scripts/python.exe -B -m scripts.test_windows exe
+./.cache/msix-build/Scripts/python.exe -B -m scripts.test_windows msix
+./scripts/build_packages.ps1  # Add -MakeAppx with the SDK path if needed
+./.cache/windows-build/Scripts/python.exe -B -m scripts.check_windows dist/packages/exe
+```
+
+Set `$makeappx` to the x64 SDK executable or omit the parameter if it is on PATH. The wrapper runs the existing builders in separate processes. It writes installers and a `build.json` with commit, working tree status, version, dependencies and hashes under `dist/packages/exe` and `dist/packages/preview`. Pass `-Release` to also create the unsigned production-identity MSIX under `release`. Run certification against that exact file on an isolated Windows test machine before submission.
+
+[Windows package checks](.github/workflows/windows-packages.yml) run on pushes to main. Saving artifacts and building the production MSIX are manual options. The existing EXE tag workflow remains separate. Neither a local build nor the combined workflow publishes a release.
 
 ## Clipboard behavior
 
