@@ -14,9 +14,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SidK2003/TxtSense/releases/latest/download/installTxtSense.exe"><img src="docs/media/download-windows.svg" width="224" alt="Download for Windows"></a>
-  &nbsp;
   <a href="https://apps.microsoft.com/detail/9ng7wwb38j7x"><img src="docs/media/download-store.svg" width="282" alt="Download from Microsoft Store"></a>
+  &nbsp;
+  <a href="https://github.com/SidK2003/TxtSense/releases/latest/download/installTxtSense.exe"><img src="docs/media/download-windows.svg" width="224" alt="Download for Windows"></a>
 </p>
 
 <p align="center">

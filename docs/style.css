@@ -79,10 +79,10 @@ nav a:hover, summary:hover { color: var(--gold) }
   font-weight: 570;
   font-size: 1rem;
 }
-.download { color: #18130d; background: var(--gold); border: 1px solid #f4d7a9 }
-.download:hover { background: #f7d9aa }
-.store { border: 1px solid #ffffff50; background: var(--surface) }
-.store:hover { background: #252a30; border-color: var(--gold) }
+.store { color: #18130d; background: var(--gold); border: 1px solid #f4d7a9 }
+.store:hover { background: #f7d9aa }
+.download { border: 1px solid #ffffff50; background: var(--surface) }
+.download:hover { background: #252a30; border-color: var(--gold) }
 .watch { padding-inline: 10px; gap: 8px }
 .watch span { color: var(--muted); font-size: .875rem; font-weight: 430; margin-left: 4px }
 .watch:hover { color: var(--gold) }

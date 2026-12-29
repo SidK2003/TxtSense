@@ -158,8 +158,8 @@ Follow [the page structure](docs/index.html) and [interaction code](docs/site.js
 
 - **Header and hero.** Center a wrapper up to 1160px wide at 86% of the page.
   Put the wordmark left and short navigation right. Center the headline,
-  supporting sentence and both download buttons. Pair the gold Windows installer
-  with a dark Microsoft Store button in the hero and closing section. Use 54px minimum height, 25px
+  supporting sentence and both download buttons. Place the gold Microsoft Store button first,
+  followed by the dark Windows installer in the hero and closing section. Use 54px minimum height, 25px
   horizontal padding and a 14px gap. Give the demo lower emphasis and a muted duration.
 - **Showcase.** Frame the demo with a fine coastline drawing on charcoal.
   The lighthouse beam sweeps gently as the page scrolls and stays still with
