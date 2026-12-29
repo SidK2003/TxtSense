@@ -14,8 +14,13 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/SidK2003/TxtSense/releases/latest/download/installTxtSense.exe">Download for Windows</a></strong>
-  &nbsp; · &nbsp; <a href="https://sidk2003.github.io/TxtSense/">Website</a>
+  <a href="https://github.com/SidK2003/TxtSense/releases/latest/download/installTxtSense.exe"><img src="docs/media/download-windows.svg" width="224" alt="Download for Windows"></a>
+  &nbsp;
+  <a href="https://apps.microsoft.com/detail/9ng7wwb38j7x"><img src="docs/media/download-store.svg" width="282" alt="Download from Microsoft Store"></a>
+</p>
+
+<p align="center">
+  <a href="https://sidk2003.github.io/TxtSense/">Website</a>
   &nbsp; · &nbsp; <a href="GUIDE.md">Full guide</a>
   &nbsp; · &nbsp; <a href="CHANGELOG.md">Release notes</a>
 </p>
@@ -34,7 +39,7 @@
 
 ## Get started
 
-1. [Download TxtSense](https://github.com/SidK2003/TxtSense/releases/latest/download/installTxtSense.exe) and run the installer. You can clear **Start TxtSense when I sign in** during setup.
+1. Install TxtSense from the [Microsoft Store](https://apps.microsoft.com/detail/9ng7wwb38j7x) or run the [Windows installer](https://github.com/SidK2003/TxtSense/releases/latest/download/installTxtSense.exe). Open TxtSense to get started.
 2. Choose **Continue without AI** for the offline English dictionary, or **Download & continue** to add local AI (2.74 GB). You can use the dictionary while the model downloads.
 3. Highlight a word like “contingent” in a supported app and click **Explain**. The definition appears beside your selection.
 

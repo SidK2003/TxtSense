@@ -158,7 +158,8 @@ Follow [the page structure](docs/index.html) and [interaction code](docs/site.js
 
 - **Header and hero.** Center a wrapper up to 1160px wide at 86% of the page.
   Put the wordmark left and short navigation right. Center the headline,
-  supporting sentence and two pill actions. Use 54px minimum height, 25px
+  supporting sentence and both download buttons. Pair the gold Windows installer
+  with a dark Microsoft Store button in the hero and closing section. Use 54px minimum height, 25px
   horizontal padding and a 14px gap. Give the demo lower emphasis and a muted duration.
 - **Showcase.** Frame the demo with a fine coastline drawing on charcoal.
   The lighthouse beam sweeps gently as the page scrolls and stays still with
@@ -183,8 +184,8 @@ Follow [the page structure](docs/index.html) and [interaction code](docs/site.js
   and the direct MP4 link. Pause and rewind on close.
 - **Responsive layout.** At 900px and below, widen the wrapper to 90%. At
   760px, collapse benefits and FAQ to one column and simplify navigation.
-  At 560px, give the italic phrase its own line, stack actions, remove the
-  demo button fill and border, and let the preview occupy 92%. Check the
+  At 590px, stack the download buttons. At 560px, give the italic phrase its
+  own line and let the preview occupy 92%. Check the
   short-screen hero and landscape video rules separately.
 
 ## Motion and review

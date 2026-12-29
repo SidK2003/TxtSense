@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="282" height="50" viewBox="0 0 282 50">
+  <title>Download from Microsoft Store</title>
+  <rect x=".5" y=".5" width="281" height="49" rx="24.5" fill="#191c20" stroke="#666b70"/>
+  <g transform="translate(19 15) scale(.83)"><path d="M3 7h18l1 15H2L3 7Z M8 8V6a4 4 0 0 1 8 0v2" fill="none" stroke="#f7f6f1" stroke-width="1.7" stroke-linejoin="round"/><path fill="#f7f6f1" d="M8 11h3.5v3.5H8zm4.5 0H16v3.5h-3.5zM8 15.5h3.5V19H8zm4.5 0H16V19h-3.5z"/></g>
+  <text x="49" y="30" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="600" fill="#f7f6f1">Download from Microsoft Store</text>
+</svg>
