@@ -550,10 +550,19 @@ def exercise_cards():
             assert manager.post_dismiss_on_input(None)
             manager._poll_queue()
             assert manager._active is None
-        manager._ai_action = lambda: "Set up AI"
-        manager._show_float_button(selection, 80, 90)
-        root.update()
-        assert manager._float_ask.winfo_ismapped() and "Set up AI" in manager._float_ask["text"]
+        # Reuse the same strip across dictionary-only use, setup and later disabling AI.
+        for action, label in (("Set up AI", None), ("View progress", "Ask · Setting up…"),
+                              (None, "Ask"), ("Locate model", "Ask · Locate model"), ("Set up AI", None)):
+            manager._ai_action = lambda action=action: action
+            manager._show_float_button(selection, 80, 90)
+            root.update()
+            assert manager._float_label.winfo_ismapped()
+            assert bool(manager._float_ask.winfo_ismapped()) == (label is not None)
+            assert bool(manager._float_divider.winfo_ismapped()) == (label is not None)
+            if label:
+                assert manager._float_ask["text"] == label
+            else:
+                assert manager._float_win.winfo_width() == max(72, manager._float_label.winfo_reqwidth() + 2)
         manager._float_label.event_generate("<Button-1>")
         manager._on_float_click.assert_called_with(selection, 80, 90, False)
         manager._on_setup_ai = Mock()

@@ -329,7 +329,7 @@ def run_checks(report: Path, model: str | None) -> None:
         wait_until(lambda: app._auto_float_enabled)
         app._on_selection_candidate(150, 150, edit)
         wait_until(lambda: popup._float_request and popup._float_label.winfo_ismapped())
-        assert popup._float_ask.winfo_ismapped() and "Set up AI" in popup._float_ask["text"]
+        assert not popup._float_ask.winfo_ismapped() and not popup._float_divider.winfo_ismapped()
         popup._float_label.event_generate("<Button-1>")
         wait_until(answered)
         assert popup._active._setup_btn.winfo_manager()
@@ -393,11 +393,24 @@ def check_background(app, wait_until, explain, answered, log):
 
     try:
         ai_setup.download_model = hold
-        app._start_setup(setup_job.Choice(setup_job.RECOMMENDED_MODEL))
+        app._start_setup(setup_job.Choice(setup_job.RECOMMENDED_MODEL, offer_cuda=True))
         job = app.setup_job
         wait_until(lambda: job.progress.fraction == 25, timeout=25)
         setup_ui.show_progress(app, welcome=True)
         wait_until(lambda: app.setup_view.winfo_ismapped())
+        from tkinter import ttk
+        if job.cuda_offer:
+            assert job.cuda_offer.backend == "cuda" and "nvidia" in job.cuda_offer.name.lower()
+            button = next(w for w in controls(app.setup_view)
+                          if isinstance(w, ttk.Button) and w["text"] == "Download CUDA")
+            button.invoke()
+            assert job.cuda_queued and button["text"] == "Remove from queue"
+            button.invoke()
+            assert not job.cuda_queued
+            log("Optional CUDA queued and removed without interrupting the model transfer OK")
+        else:
+            assert not any(isinstance(w, ttk.Button) and w.winfo_ismapped() and "CUDA" in w["text"]
+                           for w in controls(app.setup_view))
         explain()
         wait_until(answered)
         popup._active.close_popup(animate=False)

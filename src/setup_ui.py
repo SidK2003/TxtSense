@@ -117,6 +117,21 @@ class Surface:
         return label
 
 
+def open_cuda_terms(dialog):
+    from .config import is_msix
+    if is_msix:
+        from . import store_notices
+        return store_notices.open_cuda_terms()
+    import os
+    from tkinter import messagebox
+    from .config import IS_FROZEN, PROJECT_ROOT
+    folder = PROJECT_ROOT / "Notices" if IS_FROZEN else PROJECT_ROOT / "assets" / "licenses"
+    try:
+        os.startfile(str(folder / "NVIDIA-CUDA-12.4.txt"))
+    except OSError:
+        messagebox.showerror("CUDA terms", "Could not open the CUDA terms.", parent=dialog)
+
+
 def show_progress(app, *, welcome=False):
     """An optional view, never the owner of the running download."""
     existing = getattr(app, "setup_view", None)
@@ -154,19 +169,42 @@ def show_progress(app, *, welcome=False):
     if not welcome:
         ttk.Button(controls, text="Local AI settings", command=settings).pack(side="left", padx=6)
     else:
+        panel = ttk.Frame(view.body, style="ModelPanel.TFrame", padding=(14, 12))
+        panel.grid(sticky="ew", pady=(14, 0))
+        ttk.Label(panel, text="NVIDIA CUDA (optional)", style="PanelTitle.TLabel",
+                  font=(SEMIBOLD, 11)).pack(anchor="w")
+        cuda_hint = ttk.Label(panel, style="PanelHint.TLabel", font=HINT_FONT,
+                              justify="left", wraplength=view.wrap - 28)
+        cuda_hint.pack(anchor="w", pady=(4, 10))
+        buttons = ttk.Frame(panel, style="ModelPanel.TFrame")
+        buttons.pack(anchor="w")
+        def toggle_cuda():
+            app._request_cuda(displayed_job, queue=not displayed_queue)
+            refresh(schedule=False)
+
+        cuda_button = ttk.Button(buttons, command=toggle_cuda)
+        cuda_button.pack(side="left")
+        ttk.Button(buttons, text="CUDA terms", command=lambda: open_cuda_terms(win)).pack(side="left", padx=8)
         view.line("Open Settings from the gold magnifying glass in the system tray.", "SetupHint.TLabel", 0).grid(
             pady=(12, 0))
     primary = ttk.Button(view.footer, text="Start using TxtSense" if welcome else "Close",
                          command=win.destroy, style="SetupPrimary.TButton")
     primary.pack(side="right")
     previous = None
+    displayed_job = None
+    displayed_queue = False
 
-    def refresh():
-        nonlocal previous
+    def refresh(*, schedule=True):
+        nonlocal previous, displayed_job, displayed_queue
         job = app.setup_job
         state = job.progress if job else None
         stopping = bool(job and app.setup_active and job.cancelled.is_set())
-        current = state, app.hotkey_listener.conflicts, app.config.ai_enabled, app.setup_active, stopping
+        ready = state and state.phase == "ready" and app.config.ai_enabled
+        offer = (welcome and job and job.cuda_offer and not stopping
+                 and (app.setup_active or (ready and not app.config.gpu_device.startswith("CUDA"))))
+        queued = bool(offer and job.cuda_queued)
+        conflicts = app.hotkey_listener.conflicts
+        current = job, state, conflicts, app.config.ai_enabled, app.setup_active, stopping, offer, queued
         if current != previous:
             previous = current
             if welcome:
@@ -176,9 +214,21 @@ def show_progress(app, *, welcome=False):
                     text += f"     ·     Ask  {cfg.ask_hotkey}"
                 elif cfg.selection_toggle_hotkey:
                     text += f"     ·     Switch mode  {cfg.selection_toggle_hotkey}"
-                if current[1]:
-                    text += "\nUnavailable: " + ", ".join(current[1])
+                if conflicts:
+                    text += "\nUnavailable: " + ", ".join(conflicts)
                 keys.configure(text=text)
+                if offer:
+                    displayed_job, displayed_queue = job, queued
+                    panel.grid()
+                    cuda_hint.configure(text=(
+                        "CUDA will download after your model is ready." if queued else
+                        "CUDA may shorten the wait for your first AI response. "
+                        "The additional download is about 770 MB."
+                    ))
+
+                    cuda_button.configure(text="Remove from queue" if queued else "Download CUDA")
+                else:
+                    panel.grid_remove()
             text = state.message if state else "You can add AI later in Settings → Local AI."
             if not app.config.ai_enabled and state and state.phase == "ready":
                 text = "Local AI is off."
@@ -206,7 +256,8 @@ def show_progress(app, *, welcome=False):
                     action.configure(text="Try again", command=retry)
                 else:
                     action.configure(text="Customize AI" if state else "Set up AI", command=open_options)
-        win.after(250, refresh)
+        if schedule:
+            win.after(250, refresh)
 
     refresh()
     view.present(primary)

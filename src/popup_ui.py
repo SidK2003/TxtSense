@@ -793,10 +793,15 @@ class MeaningPopupManager:
         self._float_label.config(bg=BG_CARD, fg=TEXT_PRIMARY)
 
         action = self._ai_action()
-        self._float_divider.pack(side="left", fill="y", pady=5)
-        label = "Ask" if not action else ("Ask · Setting up…" if action == "View progress" else "Ask · Set up AI")
-        self._float_ask.config(text=label, bg=BG_CARD, fg=TEXT_MUTED if action else TEXT_PRIMARY)
-        self._float_ask.pack(side="left")
+        if action == "Set up AI":
+            # The strip is reused when the user enables or disables AI.
+            self._float_ask.pack_forget()
+            self._float_divider.pack_forget()
+        else:
+            self._float_divider.pack(side="left", fill="y", pady=5)
+            label = "Ask · Setting up…" if action == "View progress" else (f"Ask · {action}" if action else "Ask")
+            self._float_ask.config(text=label, bg=BG_CARD, fg=TEXT_MUTED if action else TEXT_PRIMARY)
+            self._float_ask.pack(side="left")
         self._float_win.update_idletasks()
         w = max(72, self._float_win.winfo_reqwidth())
         h = max(28, self._float_win.winfo_reqheight())

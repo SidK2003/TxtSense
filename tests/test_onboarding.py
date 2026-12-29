@@ -162,6 +162,106 @@ class BackgroundTests(unittest.TestCase):
             download.assert_called_once()
             self.assertEqual(self.engine.call_args.args[2], self.cuda)
 
+    def test_completion_cuda_eligibility(self):
+        from src import store_cuda
+        card = GPU("NVIDIA RTX", "CUDA1")
+        other = GPU("NVIDIA GTX", "CUDA0")
+        vulkan = GPU(card.name, "Vulkan0")
+        self.assertEqual(setup_job.cuda_target([other, card, vulkan], vulkan), card)
+        self.assertIsNone(setup_job.cuda_target([other, card, vulkan], card))
+        self.assertIsNone(setup_job.cuda_target([GPU("AMD", "Vulkan0"), self.integrated], None))
+        self.assertIsNone(setup_job.cuda_target([GPU("Not a card", "CUDA0")], None))
+        self.detect.return_value = [card, vulkan]
+        with patch.object(store_cuda, "install") as download, patch.object(store_cuda, "installed") as installed:
+            for automatic, existing, expected in [(True, None, card), (False, None, card), (True, self.root, None)]:
+                installed.return_value = existing
+                self.app._start_setup(Choice(RECOMMENDED_MODEL, automatic=automatic, offer_cuda=True))
+                self.join("ready")
+                self.assertEqual(self.app.setup_job.cuda_offer, expected)
+            download.assert_not_called()
+
+    def test_queue_cuda_during_transfer_then_reuse_model_and_cache(self):
+        from src import store_cuda
+        app = self.app
+        card = GPU("NVIDIA RTX", "CUDA0")
+        self.detect.return_value = [card, GPU(card.name, "Vulkan0")]
+        started, release = Event(), Event()
+
+        def hold(*args, **kwargs):
+            self.transfer(*args, **kwargs)
+            started.set()
+            release.wait(5)
+
+        self.download.side_effect = hold
+        with patch.object(store_cuda, "installed", return_value=None), patch.object(store_cuda, "install") as install:
+            app._start_setup(Choice(RECOMMENDED_MODEL, cache=True, offer_cuda=True))
+            first = app.setup_job
+            try:
+                self.assertTrue(started.wait(3))
+                app._request_cuda(first)
+                self.assertTrue(first.cuda_queued)
+                app._request_cuda(first, queue=False)
+                self.assertFalse(first.cuda_queued)
+                app._request_cuda(first)
+                self.dictionary()
+                install.assert_not_called()
+            finally:
+                release.set()
+            first.thread.join(5)
+            self.assertIsNot(app.setup_job, first)
+            self.join("ready")
+            app._request_cuda(first)
+            self.assertEqual(app.setup_job.choice.gpu, card)
+            self.assertTrue(app.setup_job.choice.cuda_upgrade)
+            self.assertTrue(app.config.cache_enabled)
+            self.assertEqual(app.setup_job.choice.path, app.config.model_path)
+            self.assertEqual(self.probe.call_count, 2)
+            self.download.assert_called_once()
+            install.assert_called_once()
+
+    def test_cuda_after_custom_setup_keeps_working_model_on_failure_or_cancel(self):
+        from src import store_cuda
+        self.detect.return_value = [GPU("NVIDIA RTX", "CUDA0")]
+        local = self.root / "external.gguf"
+        local.write_bytes(b"GGUF-test")
+        app = self.app
+        with patch.object(store_cuda, "installed", return_value=None), patch.object(store_cuda, "install") as install:
+            app._start_setup(Choice("local", local, automatic=False, manual=True, offer_cuda=True))
+            self.join("ready")
+            original = self.path.read_bytes()
+            self.probe.side_effect = RuntimeError("private")
+            app._request_cuda(app.setup_job)
+            self.join("failed")
+            self.assertNotIn("private", app.setup_job.progress.message)
+            self.assertTrue(app.config.ai_enabled)
+            self.assertEqual(self.path.read_bytes(), original)
+            self.probe.side_effect = None
+            install.side_effect = lambda *_: app.cancel_setup()
+            app._start_setup(app.setup_job.choice)
+            self.join("cancelled")
+            self.assertEqual(self.path.read_bytes(), original)
+            install.side_effect = None
+            app._start_setup(app.setup_job.choice)
+            self.join("ready")
+            self.assertIn(local, app.config.manual_models)
+            self.assertEqual(local.read_bytes(), b"GGUF-test")
+            self.download.assert_not_called()
+
+    def test_cancel_model_drops_queued_cuda(self):
+        from src import store_cuda
+        self.detect.return_value = [GPU("NVIDIA RTX", "CUDA0")]
+
+        def cancel(*args, **kwargs):
+            self.app._request_cuda(self.app.setup_job)
+            self.app.cancel_setup()
+            kwargs["progress"]("Checking")
+
+        self.download.side_effect = cancel
+        with patch.object(store_cuda, "installed", return_value=None), patch.object(store_cuda, "install") as install:
+            self.app._start_setup(Choice(RECOMMENDED_MODEL, offer_cuda=True))
+            self.join("cancelled")
+            install.assert_not_called()
+
     def test_cancel_during_validation_and_retry(self):
         self.probe.side_effect = lambda *args: self.app.cancel_setup()
         self.app._start_setup(self.choice)
@@ -332,6 +432,10 @@ if __name__ == "__main__":
                     assert win.winfo_height() < win.winfo_screenheight(), (scale, win.geometry())
                     assert primary.winfo_rooty() + primary.winfo_height() <= win.winfo_screenheight(), win.geometry()
                     assert any(w.winfo_ismapped() for w in children(win) if isinstance(w, ttk.Combobox))
+                    cache = next(w for w in children(win) if w.winfo_name() == "cache_enabled")
+                    assert cache["text"] == "Remember AI explanations on this PC for faster repeat lookups"
+                    assert cache.instate(["!selected"]) and cache.winfo_ismapped()
+                    assert cache.winfo_width() >= cache.winfo_reqwidth(), (scale, win.geometry())
                 callback = {"skip": button(win, "Continue without AI").invoke,
                             "close": win.destroy}.get(mode, primary.invoke)
                 win.after(20, callback)
@@ -369,6 +473,7 @@ if __name__ == "__main__":
                     else:
                         assert result.preset == ("skip" if mode == "skip" else "qwen3.5-4b")
                         assert result.automatic == (mode != "custom")
+                        assert result.offer_cuda == (mode != "skip")
                         assert '"ai_enabled": false' in settings.read_text()
                         settings.unlink()
                 if mode != "custom":
@@ -381,12 +486,17 @@ if __name__ == "__main__":
         app.hotkey_listener.conflicts = ()
         app.popup.root = root
         app.setup_job.cancelled = Event()
+        app.setup_job.cuda_offer = None
+        app.setup_job.cuda_queued = False
         app.setup_job.progress = setup_job.Progress("working", "Downloading Qwen3.5 4B", 685000000, 2740000000)
         setup_ui.show_progress(app, welcome=True)
         root.update()
         assert not any(isinstance(w, tk.Text) for w in children(app.setup_view))
         assert not any(isinstance(w, ttk.Button) and w["text"].startswith("Explain") for w in children(app.setup_view))
         assert button(app.setup_view, "Cancel setup").winfo_ismapped()
+        assert not any(
+            w.winfo_ismapped() and "CUDA" in w["text"] for w in children(app.setup_view)
+            if isinstance(w, (ttk.Label, ttk.Button)))
         assert any(isinstance(w, ttk.Progressbar) and w["value"] == 25 for w in children(app.setup_view))
         button(app.setup_view, "Start using TxtSense").invoke()
         app.cancel_setup.assert_not_called()
@@ -395,8 +505,38 @@ if __name__ == "__main__":
         button(app.setup_view, "Cancel setup").invoke()
         app.cancel_setup.assert_called_once()
         app.setup_view.destroy()
-        app.setup_job = None
+        app.setup_job.cuda_offer = setup_job.GPU("NVIDIA RTX", "CUDA0")
+
+        def set_queue(job, *, queue):
+            job.cuda_queued = queue
+
+        app._request_cuda.side_effect = set_queue
+        for scale in (100, 125, 150, 200):
+            root.tk.call("tk", "scaling", scale / 75)
+            setup_ui.show_progress(app, welcome=True)
+            root.update()
+            win = app.setup_view
+            download = button(win, "Download CUDA")
+            assert download.winfo_ismapped() and download.winfo_width() >= download.winfo_reqwidth()
+            assert button(win, "CUDA terms").winfo_ismapped()
+            assert button(win, "Start using TxtSense").winfo_ismapped()
+            assert win.winfo_height() < win.winfo_screenheight()
+            assert any(isinstance(w, ttk.Label) and "770 MB" in w["text"] for w in children(win))
+            download.invoke()
+            root.update()
+            assert app.setup_job.cuda_queued
+            button(win, "Remove from queue").invoke()
+            assert not app.setup_job.cuda_queued
+            win.destroy()
         app.setup_active = False
+        app.config.ai_enabled = True
+        app.setup_job.progress = setup_job.Progress("ready", "Local AI is ready")
+        setup_ui.show_progress(app, welcome=True)
+        root.update()
+        assert button(app.setup_view, "Download CUDA").winfo_ismapped()
+        app.setup_view.destroy()
+        app.setup_job = None
+        app.config.ai_enabled = False
         setup_ui.show_progress(app, welcome=True)
         root.update()
         assert not any(isinstance(w, (tk.Text, ttk.Progressbar)) and w.winfo_ismapped()

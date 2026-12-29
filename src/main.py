@@ -491,8 +491,23 @@ class QuickMeaningApp:
             # Leave the options window completely before starting the transfer.
             self.popup.post_callback(lambda: self._start_setup(choice, initial, display=True))
 
+    def _request_cuda(self, job: SetupJob, *, queue=True):
+        """A completion-screen request belongs to this model, even if the window closes."""
+        with self._shutdown_lock:
+            if (self._is_shutting_down or job is not self.setup_job or not job.cuda_offer
+                    or job.cancelled.is_set()):
+                return
+            if self.setup_active or job.progress.phase == "working":
+                job.cuda_queued = queue
+                return
+            if not queue or job.progress.phase != "ready" or self._model_switch_status:
+                return
+            choice = Choice("local", self.config.model_path, automatic=False, gpu=job.cuda_offer,
+                            cuda=True, cuda_upgrade=True)
+        self._start_setup(choice)
+
     def _start_setup(self, choice: Choice, initial_cache=None, *, display=False):
-        if initial_cache is None:
+        if initial_cache is None and not choice.cuda_upgrade:
             initial_cache = self.config.cache_enabled
 
         def validate(job, candidate, devices):
@@ -507,6 +522,9 @@ class QuickMeaningApp:
 
         with self._shutdown_lock:
             if self._is_shutting_down or self._model_switch_status:
+                return
+            if choice.cuda_upgrade and (not self.config.ai_enabled or choice.path != self.config.model_path
+                                        or (self.config.gpu_layers and self.config.gpu_device.startswith("CUDA"))):
                 return
             self._model_switch_status = "Setting up AI…"
             job = SetupJob(choice, self.config, validate, self._setup_finished)
@@ -541,6 +559,10 @@ class QuickMeaningApp:
             self.setup_active = False
             self._model_switch_status = None
             if self._is_shutting_down:
+                return
+        if job.cuda_queued and job.progress.phase == "ready":
+            self._request_cuda(job)
+            if self.setup_job is not job:
                 return
         self._refresh_tray()
         self.popup.post_callback(self.popup.refresh_ai_actions)

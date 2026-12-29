@@ -4,9 +4,11 @@ This unsigned Windows 10/11 x64 build uses a development identity. The interacti
 
 Click the tray icon for Settings. Right-click for **Open settings**, **Saved terms**, **Selection mode** and **Exit TxtSense**. Hover to check the mode and AI status.
 
-### Preview 1.9.0.0
+### Preview 1.9.3.0
 
-On a fresh profile, AI setup starts with caching off. Select **Keep AI explanations on this PC for faster lookups** to reuse completed explanations. Ask and follow-ups bypass the cache. An update preserves the previous choice. To stop reuse, uncheck **Cache explanations locally** under **General → Advanced settings → Preferences**, save and restart. **Settings → Storage** lets you clear the retained entries even with caching off.
+On NVIDIA PCs, check **Download CUDA** on the completion screen after standard and customized AI setup. The optional download is about 770 MB. If your model is downloading, you can remove CUDA from the queue without cancelling the model. Skipping AI, already having CUDA installed or declining CUDA in customization hides the offer.
+
+On a fresh profile, AI setup starts with caching off. Select **Remember AI explanations on this PC for faster repeat lookups** to reuse completed explanations. Ask and follow-ups bypass the cache. An update preserves the previous choice. To stop reuse, uncheck **Cache explanations locally** under **General → Advanced settings → Preferences**, save and restart. **Settings → Storage** lets you clear the retained entries even with caching off.
 
 If a shortcut is unavailable, open **Settings → General → Advanced settings → Shortcuts**. Change the affected shortcut, save, exit and reopen the app. Windows can reserve a shortcut even when another TxtSense edition is closed.
 

@@ -91,6 +91,7 @@ buttons. **Use the current icon toolbar** when extending the app. The PDF's
 serif text belongs to the example document.
 
 1. **Selection.** Place the small Explain and Ask strip near the selection.
+   In dictionary-only mode, show just Explain and omit the divider.
    Use a 1px border, card background, 11px horizontal and 5px vertical label
    padding. Lighten the hovered control. Preserve the shortcuts-only option.
 2. **Frame.** Start at 360px wide and expand to fit the toolbar and measured
@@ -130,7 +131,9 @@ serif text belongs to the example document.
   model panel. Put the secondary **Customize AI setup** button inside the panel
   and the primary action on the right of the footer. Show the startup choice
   once, during installation for EXE or first use for MSIX. Keep completion
-  focused on the next action and progress. Avoid taking focus on background updates.
+  focused on the next action and progress. Use a secondary button in a raised
+  panel for the optional NVIDIA CUDA download. Keep **Start using TxtSense**
+  as the primary action. Avoid taking focus on background updates.
 - [Setup](src/first_run.py) uses dark ttk controls with labeled groups,
   checkboxes, radio buttons and progress feedback. The AI processing dropdown
   uses `BG_HEADER` and `TEXT_PRIMARY` for its field and list, with a visible

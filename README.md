@@ -61,8 +61,9 @@ Open TxtSense to go straight to the shared setup screen. **Start TxtSense when I
 Select text to see **Explain** and **Ask**. Change selection behavior later from the tray. Change startup under **Settings → General**. Instant Explain and AI caching start off. Existing users keep their choices and skip first use.
 
 - **Download & continue** starts the recommended Qwen3.5 4B download (2.74 GB from Hugging Face). Use the English dictionary straight away, including during model checks. Select a word in another app and choose **Explain**.
-- **Continue without AI** works offline. Add AI later from **Settings → Local AI → Set up AI**. Ask shows a setup or progress action until a working model is available.
+- **Continue without AI** shows only **Explain** when you select text. Add AI later from **Settings → Local AI → Set up AI**. **Ask** appears automatically without restarting.
 - **Customize AI setup** lets you select 2B (1.28 GB), 9B Q6_K (7.46 GB), an existing GGUF file, a processing device and optional caching. Local GGUF files stay in place. Presets use pinned SHA-256 checks, including when reused. Processing defaults to a dedicated Vulkan GPU when compatible and CPU otherwise. Integrated Vulkan and CUDA are manual choices. CUDA setup asks separately before downloading about 770 MB and offers Vulkan or CPU instead.
+- On NVIDIA PCs, **Download CUDA** on the completion screen is optional, including after customization. CUDA may shorten the wait for the first AI response. If your model is still downloading, CUDA waits until it’s ready. Choose **Remove from queue** to keep just the model download. You can close the window and keep using TxtSense. The app switches to CUDA only after a successful check with your model.
 
 Choose **Start using TxtSense** to close the window. Find the [privacy policy](https://sidk2003.github.io/TxtSense/privacy.html) and third-party licenses in **Settings → About**. **Settings → Local AI → View progress** lets you check or cancel setup. The tray app activates AI after a successful local generation test. Quitting TxtSense stops setup. Retry from Settings to restart a partial download or verify a completed file. Errors leave the dictionary available. The installer uses `onboarding_pending` in `data/config.json` to distinguish a newly installed EXE awaiting a choice from an existing profile.
 
@@ -114,7 +115,7 @@ For a second language, try asking **Follow Up** to “Explain that in Spanish.�
 
 ### Selection and shortcuts
 
-- With **Show selection buttons**, highlight text and choose **Explain** for a meaning or **Ask** for a question or task. When AI is unavailable, Ask offers setup or progress without sending the selection.
+- With **Show selection buttons**, highlight text and choose **Explain** for a meaning or, with local AI, **Ask** for a question or task. During setup, **Ask · Setting up…** opens download progress without sending the selection.
 - In **Explain automatically**, selecting text opens the popup automatically. Selections longer than 400 characters are skipped to avoid accidental lookups.
 - Choose **Use keyboard shortcuts only** to turn off both mouse triggers. In any mode, press `Ctrl+Shift+Space` to explain or `Ctrl+Alt+Space` to ask with local AI.
 - Press **`Ctrl+Space`** to switch between **Show selection buttons** and **Use keyboard shortcuts only**. If automatic explanations are on, the first press switches to keyboard only. The next press restores the buttons. To turn automatic explanations back on, use the tray menu.
@@ -143,7 +144,7 @@ After you send the first question, the input stays focused. You can draft your n
 
 ### Tray controls
 
-[What’s new in TxtSense 1.9.0](CHANGELOG.md#v190)
+[What’s new in TxtSense 1.9.3](CHANGELOG.md#v193)
 
 - Click the magnifying glass to open Settings. Click again to bring the same window forward. Hover to see the selection mode and AI status.
 - Right-click for **Open settings**, **Saved terms**, **Selection mode** or **Exit TxtSense**. Closing Settings with × or Escape leaves TxtSense running.
@@ -170,7 +171,7 @@ Open **Settings → About** to see the version and app information. **Third-part
 
 If Windows cannot register Explain, Ask or Switch selection mode, **Settings → General** lists the affected shortcuts. The tray tooltip also flags a conflict. Choose **Advanced settings → Shortcuts**, change the combination, save, exit from the tray and reopen TxtSense. Other available shortcuts keep working. Ask requires local AI.
 
-New profiles start with caching off. During AI setup, select **Keep AI explanations on this PC for faster lookups** to enable it. The choice applies when setup succeeds. Command-line setup offers the same choice. Upgrades keep the previous setting, including the earlier default of on for older profiles without a saved choice.
+New profiles start with caching off. During AI setup, select **Remember AI explanations on this PC for faster repeat lookups** to enable it. The choice applies when setup succeeds. Command-line setup offers the same choice. Upgrades keep the previous setting, including the earlier default of on for older profiles without a saved choice.
 
 **General → Advanced settings → Preferences → Cache explanations locally** controls `cache_enabled`. After editing Advanced settings, save and restart TxtSense. Turning caching off stops reuse and storage of explanations. To delete old entries, choose **Settings → Storage → Clear cache** and confirm. This works even when caching is off. Saved terms stay intact. Ask and follow-ups bypass the cache.
 

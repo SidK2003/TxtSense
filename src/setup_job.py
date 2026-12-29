@@ -11,7 +11,7 @@ from urllib.error import URLError
 from scripts.download_llm import MODEL_PRESETS, QWEN_9B
 from .ai_setup import EngineDependencyError, prepare_ai
 from .config import APP_ROOT, AppConfig, is_gguf
-from .gpu_check import GPU, default_gpu, detect_gpus
+from .gpu_check import GPU, default_gpu, detect_gpus, match_gpu
 
 RECOMMENDED_MODEL = "qwen3.5-4b"
 SIZES_GB = {RECOMMENDED_MODEL: 2.74, "qwen3.5-2b": 1.28, QWEN_9B: 7.46}
@@ -27,6 +27,18 @@ class Choice:
     cache: bool = False
     relocate: Path | None = None
     manual: bool = False
+    offer_cuda: bool = False
+    cuda_upgrade: bool = False
+
+
+def cuda_target(devices: list[GPU], selected: GPU | None) -> GPU | None:
+    """Prefer the NVIDIA card already chosen for Vulkan on multi-GPU PCs."""
+    if selected and selected.backend == "cuda":
+        return None
+    cards = [gpu for gpu in devices if gpu.backend == "cuda" and "nvidia" in gpu.name.casefold()]
+    if not cards:
+        return None
+    return next((gpu for gpu in cards if selected and gpu.name == selected.name), cards[0])
 
 
 @dataclass(frozen=True)
@@ -66,9 +78,11 @@ class SetupJob:
 
     def __init__(self, choice: Choice, config: AppConfig, activate, finished):
         self.choice = choice
-        self.config = replace(config, cache_enabled=choice.cache)
+        self.config = replace(config, cache_enabled=config.cache_enabled if choice.cuda_upgrade else choice.cache)
         self.activate = activate
         self.finished = finished
+        self.cuda_offer: GPU | None = None
+        self.cuda_queued = False
         self.cancelled = Event()
         self.progress = Progress("working", "Preparing local AI…")
         self.thread = Thread(target=self._run, name="AISetup")
@@ -101,8 +115,17 @@ class SetupJob:
             self.report("Checking processing devices")
             devices = detect_gpus()
             gpu = default_gpu(devices) if choice.automatic else choice.gpu
+            if choice.offer_cuda and not choice.cuda:
+                from . import store_cuda
+                target = cuda_target(devices, gpu)
+                if target and not store_cuda.installed(APP_ROOT):
+                    self.cuda_offer = target
             if choice.cuda:
                 from . import store_cuda
+                if choice.cuda_upgrade:
+                    gpu = match_gpu(devices, gpu.name, gpu.device) if gpu else None
+                    if not gpu or gpu.backend != "cuda":
+                        raise RuntimeError("NVIDIA device unavailable")
                 self.report("Preparing CUDA support")
                 store_cuda.install(self.report, APP_ROOT)
             self.report("Preparing model")
@@ -111,9 +134,17 @@ class SetupJob:
                 relocate=choice.relocate, manually_added=choice.manual,
                 validate=lambda candidate, root, cancel: self.activate(self, candidate, devices),
             )
-            self.progress = Progress("ready", "Local AI is ready")
+            message = "Local AI is ready with NVIDIA CUDA" if choice.cuda_upgrade else "Local AI is ready"
+            self.progress = Progress("ready", message)
         except Exception as error:
-            if self.cancelled.is_set():
+            if choice.cuda_upgrade:
+                cancelled = self.cancelled.is_set()
+                reason = "CUDA setup cancelled." if cancelled else "Couldn’t set up CUDA."
+                if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+                    reason = "Not enough disk space for CUDA."
+                self.progress = Progress("cancelled" if cancelled else "failed",
+                                         reason + " Your previous AI settings are unchanged.")
+            elif self.cancelled.is_set():
                 self.progress = Progress("cancelled", "Setup cancelled. Your dictionary is ready.")
             else:
                 self.progress = Progress("failed", failure_text(error))

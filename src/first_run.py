@@ -24,7 +24,7 @@ from .install_location import (
     remember_install_folder, setup_destination,
 )
 from .setup_job import Choice, RECOMMENDED_MODEL
-from .setup_ui import Surface
+from .setup_ui import Surface, open_cuda_terms
 from .ui_style import BODY_FONT, HINT_FONT, SEMIBOLD
 from .windows_theme import high_contrast_enabled
 
@@ -85,19 +85,7 @@ def cuda_prompt(parent: tk.Misc, fallback: str) -> bool | None:
         answer = value
         dialog.destroy()
 
-    def open_cuda_terms():
-        if is_msix:
-            from . import store_notices
-            return store_notices.open_cuda_terms()
-        import os
-        from .config import IS_FROZEN, PROJECT_ROOT
-        folder = PROJECT_ROOT / "Notices" if IS_FROZEN else PROJECT_ROOT / "assets" / "licenses"
-        try:
-            os.startfile(str(folder / "NVIDIA-CUDA-12.4.txt"))
-        except OSError:
-            messagebox.showerror("CUDA terms", "Could not open the CUDA terms.", parent=dialog)
-
-    ttk.Button(buttons, text="CUDA terms", command=open_cuda_terms).pack(side="left", padx=(0, 8))
+    ttk.Button(buttons, text="CUDA terms", command=lambda: open_cuda_terms(dialog)).pack(side="left", padx=(0, 8))
     ttk.Button(buttons, text="Download CUDA", command=lambda: finish(True)).pack(side="left")
     alternative = ttk.Button(buttons, text=f"Use {fallback} instead", command=lambda: finish(False))
     alternative.pack(side="left", padx=(8, 0))
@@ -419,7 +407,7 @@ def run_first_setup(
     cache_choice = tk.BooleanVar(window, config.cache_enabled)
     cache_button = ttk.Checkbutton(
         acceleration, name="cache_enabled", variable=cache_choice,
-        text="Keep AI explanations on this PC for faster lookups",
+        text="Remember AI explanations on this PC for faster repeat lookups",
     )
     cache_button.grid(sticky="w", pady=(8, 2))
 
@@ -473,6 +461,7 @@ def run_first_setup(
         selected_gpu = devices[index - 1] if index > 0 else None
         root = APP_ROOT
         download_cuda = False
+        offer_cuda = first and not (selected_gpu and selected_gpu.backend == "cuda")
         if selected_gpu and selected_gpu.backend == "cuda":
             from . import store_cuda
             if not store_cuda.installed(root):
@@ -488,7 +477,8 @@ def run_first_setup(
                     backend_choice.current(devices.index(fallback) + 1 if fallback else 0)
 
         accept(Choice(preset, Path(local_file.get()), not initialized, selected_gpu, download_cuda,
-                      cache_choice.get(), locate if preset == "local" else None, picked_file and preset == "local"))
+                      cache_choice.get(), locate if preset == "local" else None, picked_file and preset == "local",
+                      offer_cuda=offer_cuda))
 
     primary = ttk.Button(view.footer, text="Set up AI", command=submit, style="SetupPrimary.TButton")
     primary.pack(side="right")
