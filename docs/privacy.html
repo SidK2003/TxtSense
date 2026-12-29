@@ -19,7 +19,7 @@
     <div class="intro">
       <h1>Privacy <em>policy</em></h1>
       <p>TxtSense looks up text on your PC. With the default settings, your selections, questions and answers stay on your device. You don’t need a TxtSense account.</p>
-      <p class="date">Windows EXE and Microsoft Store (MSIX) · Updated <time datetime="2026-12-28">28 December 2026</time></p>
+      <p class="date">Windows EXE and Microsoft Store (MSIX) · Updated <time datetime="2026-12-30">30 December 2026</time></p>
     </div>
     <nav aria-label="On this page">
       <a href="#selection">Text and clipboard</a>
@@ -31,6 +31,8 @@
     <div class="reading">
       <section id="selection">
         <h2>Text and clipboard</h2>
+        <p><strong>Starting with Windows.</strong> In 1.9.3, <strong>Start TxtSense when I sign in</strong> is checked by default during a new installation. You can clear it in the EXE installer or during first use in the Store edition. If enabled, TxtSense runs in the notification area when you sign in. To change this later, open <strong>Settings → General → Start with Windows</strong>. Windows startup settings and your organization’s policies may also control this choice.</p>
+        <p>New profiles show selection buttons by default. Automatic explanations are off. Choosing <strong>Continue without AI</strong> leaves the offline dictionary available without downloading a model. Updates keep your existing preferences.</p>
         <p>While running in the tray, TxtSense detects selection gestures and shortcut keys. It checks the active window, app and focused control to decide when to offer help and to avoid password fields. With floating buttons, it reads the selection when you choose <strong>Explain</strong> or <strong>Ask</strong>. A lookup shortcut reads it directly. With <strong>Instant Explain</strong>, selecting text can start a lookup automatically.</p>
         <p>The offline dictionary uses the selected text. If you enable local AI, a model running on your computer can also use your question, language choice and the conversation on that card to generate an answer. TxtSense has no built-in advertising or usage analytics.</p>
         <p>TxtSense first tries Windows accessibility tools. If needed, it temporarily backs up supported clipboard content in memory, sends Ctrl+C and tries to restore the previous item. Restoration can fail. The old item may be lost or the selection may remain on the clipboard. Clipboard history, sync or another clipboard app may retain copies independently.</p>
@@ -38,7 +40,7 @@
       </section>
       <section id="storage">
         <h2>What gets saved</h2>
-        <p><strong>AI cache.</strong> In 1.8.9 and 1.9.3, caching starts off for new profiles. You can turn it on during AI setup. Upgrades keep the previous setting, including the earlier default of on. When enabled, TxtSense keeps completed AI explanations and uses the selection, model, prompt and language to find a match. Ask and follow-ups bypass the cache.</p>
+        <p><strong>AI cache.</strong> In 1.8.9 and 1.9.3, caching starts off for new profiles. In 1.9.3, you can turn it on under <strong>Customize AI setup → Remember AI explanations on this PC for faster repeat lookups</strong>. Upgrades keep the previous setting, including the earlier default of on. When enabled, TxtSense keeps completed AI explanations on this PC and uses the selection, model, prompt and language to find a match. Explanations can include details from your selection. Ask and follow-ups bypass the cache.</p>
         <p>To stop caching, open <strong>Settings → General → Advanced settings → Preferences</strong>, turn off <strong>Cache explanations locally</strong>, save and restart TxtSense. Old entries stay on disk. Choose <strong>Settings → Storage → Clear cache</strong> to delete them, even with caching off. Saved terms stay intact. If you disable AI but leave caching on, TxtSense can still show matching answers.</p>
         <p><strong>Saved Terms.</strong> Choose <strong>Save</strong> to keep the selection, answer, source and save time. A saved conversation can include your question and completed follow-ups. Open <strong>Saved terms</strong> from the tray to search, read or copy entries. Expand an entry and choose <strong>Remove</strong> to delete it. Saves and cache entries have no automatic expiry.</p>
         <p><strong>Settings and diagnostics.</strong> TxtSense stores preferences such as language, shortcuts, processing device and model file paths. It checks graphics hardware to offer compatible options. Local logs may contain paths, engine details and errors. Logs can remain until overwritten or deleted. Review them before sharing. TxtSense does not automatically send them to the developer.</p>
@@ -60,7 +62,7 @@
         <p>After setup, lookups work offline. The following activities use separate services. These requests can reveal your IP address, request time, software details and the page or file requested. TxtSense does not include your lookup text in download or update requests.</p>
         <ul>
           <li><strong>Model downloads</strong> use <a href="https://huggingface.co/privacy">Hugging Face</a> and its delivery providers. Choose an existing GGUF file to skip this download. In 1.9.3, closing the setup window after choosing a download lets it continue in the tray. Cancel it in Settings → Local AI → View progress or exit TxtSense. The dictionary works throughout.</li>
-          <li><strong>Optional CUDA support</strong> comes from llama.cpp releases on <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a>. CPU and Vulkan work without this download. The EXE also uses GitHub when you check for updates.</li>
+          <li><strong>Optional NVIDIA CUDA support</strong> downloads about 770 MB from llama.cpp releases on <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a> only if you choose it. In 1.9.3, if you choose <strong>Download CUDA</strong> while your model is downloading, CUDA waits until the model is ready. You can choose <strong>Remove from queue</strong> before it starts. Closing the window lets setup continue in the background. CPU and Vulkan work without this download. The EXE also uses GitHub when you check for updates.</li>
           <li><strong>Store installation and updates</strong> are handled by <a href="https://privacy.microsoft.com/en-us/privacystatement">Microsoft</a> under your Windows and Store settings.</li>
           <li><strong>This website</strong> uses <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages">GitHub Pages</a>, which logs visitor IP addresses for security. The site has no added analytics or advertising trackers.</li>
         </ul>
