@@ -317,21 +317,18 @@ def check_gpu_setup(root):
 
     for choice, expected in [(False, vulkan), (True, cuda)]:
         choices.clear()
-        apply = Mock()
         cfg = first_run.AppConfig()
         with (patch.object(first_run, "cuda_prompt", return_value=choice) as consent,
               patch.object(store_cuda, "installed", return_value=None),
-              patch.object(store_cuda, "install") as download,
-              patch.object(first_run, "prepare_ai", return_value=cfg) as prepare):
+              patch.object(store_cuda, "install") as download):
             root.after(30, submit)
-            first_run.run_first_setup(cfg, parent=root, apply_ai=apply, devices=[cuda, vulkan], enable_gpu=cuda if choice else None)
+            result = first_run.run_first_setup(cfg, parent=root, devices=[cuda, vulkan], enable_gpu=cuda if choice else None)
             assert choices[-1] == (1 if choice else 2)
             assert choices[0] == "CPU" and choices[1].startswith("CUDA0") and choices[2].startswith("Vulkan1")
             consent.assert_called_once()
             assert consent.call_args.args[1] == "Vulkan"
-            assert prepare.call_args.args[4] == expected
-            assert download.call_count == int(choice)
-            apply.assert_called_once_with(cfg)
+            assert result.gpu == expected and result.cuda == choice
+            download.assert_not_called()
 
 
 def check_processing_colors(root):
@@ -556,7 +553,7 @@ def exercise_cards():
         manager._ai_action = lambda: "Set up AI"
         manager._show_float_button(selection, 80, 90)
         root.update()
-        assert not manager._float_ask.winfo_ismapped()
+        assert manager._float_ask.winfo_ismapped() and "Set up AI" in manager._float_ask["text"]
         manager._float_label.event_generate("<Button-1>")
         manager._on_float_click.assert_called_with(selection, 80, 90, False)
         manager._on_setup_ai = Mock()
@@ -1158,7 +1155,7 @@ assert not cfg.cache_path.exists()
         with TemporaryDirectory() as folder:
             subprocess.run([sys.executable, "-B", "-c", script, folder], check=True, timeout=15)
 
-    def test_store_entry_never_runs_setup_or_upgrade(self):
+    def test_store_entry_runs_shared_choice_without_install_or_upgrade(self):
         script = """
 import ctypes
 import sys
@@ -1178,8 +1175,14 @@ def launch(flag):
 
 root = Path(sys.argv[1])
 distribution.store_root = root
-from src import main
-with (patch.object(distribution, "package_root", return_value=root),
+from src import main, config, first_run
+
+def accept(cfg):
+    config.update_user_config({"ai_enabled": False})
+    return first_run.Choice("skip")
+
+with (patch.object(first_run, "run_first_setup", side_effect=accept) as setup,
+      patch.object(distribution, "package_root", return_value=root),
       patch.object(main, "QuickMeaningApp") as app,
       patch("src.single_instance.SingleInstanceLock") as lock,
       patch.object(ctypes.windll.user32, "MessageBoxW", return_value=1)):
@@ -1189,7 +1192,8 @@ with (patch.object(distribution, "package_root", return_value=root),
     app.assert_not_called()
     lock.return_value.acquire.return_value = True
     assert launch("--check-update") == 0
-    app.return_value.start.assert_called_once()
+    setup.assert_called_once()
+    app.return_value.start.assert_called_once_with(onboarding=first_run.Choice("skip"))
     app.return_value.shutdown.assert_called_once()
     lock.return_value.release.assert_called_once()
     assert (root / "data/config.json").is_file()

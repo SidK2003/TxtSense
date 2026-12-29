@@ -91,6 +91,7 @@ class AppConfig:
     manual_models: tuple[Path, ...] = ()
     ai_enabled: bool = True
     ai_hint_seen: bool = False
+    onboarding_pending: bool = False
     enable_thinking: bool = False
     temperature: float = 0.1
     max_tokens: int = 480
@@ -171,7 +172,10 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
     if USER_CONFIG_FILE.exists():
         with open(USER_CONFIG_FILE, "r", encoding="utf-8") as f:
             saved = json.load(f)
+        if not isinstance(saved, dict):
+            raise ValueError("Invalid settings file")
         _rename_instant_mode_setting(saved)
+        cfg.onboarding_pending = saved.get("onboarding_pending") is True
         # Before 1.8.9 a missing preference meant caching was enabled.
         if "cache_enabled" not in saved:
             merged_data["cache_enabled"] = True
@@ -300,6 +304,7 @@ def save_user_config(cfg: AppConfig, *, root: Path = APP_ROOT) -> Path:
         "float_button_timeout_ms": cfg.float_button_timeout_ms,
         "require_ibeam_cursor": cfg.require_ibeam_cursor,
         "cache_enabled": cfg.cache_enabled,
+        "onboarding_pending": cfg.onboarding_pending,
         "tray_notifications": cfg.tray_notifications,
         "ai_hint_seen": cfg.ai_hint_seen,
         "enable_thinking": cfg.enable_thinking,

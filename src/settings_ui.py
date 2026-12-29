@@ -306,7 +306,9 @@ class SettingsWindow(tk.Toplevel):
         self.unload = self._action(row, "unload", "Unload model", self.app.unload_model)
 
     def _toggle_ai(self):
-        if self.app.config.ai_enabled:
+        if self.app.setup_active:
+            self.app._request_ai_setup()
+        elif self.app.config.ai_enabled:
             self.app._disable_ai()
         else:
             self.app._request_ai_setup()
@@ -461,6 +463,11 @@ class SettingsWindow(tk.Toplevel):
             status = "Model missing" if action == "Locate model" else "Engine missing"
         if not enabled:
             status = "Local AI is off"
+        if app.setup_active:
+            progress = app.setup_job.progress
+            busy = progress.detail or progress.message
+        elif app.setup_job and app.setup_job.progress.phase in ("failed", "cancelled"):
+            status = "Setup stopped · Try again"
         self.status.configure(text=self._fit(busy or status, "186p"))
         self.toggle.configure(text="Disable AI" if enabled else "Set up AI…")
         name = model_name(app.config.model_path) if enabled else "No active model"
@@ -482,3 +489,5 @@ class SettingsWindow(tk.Toplevel):
         for button, available in ((self.toggle, True), (self.models, True), (self.setup, enabled),
                                   (self.processing, enabled and not action), (self.unload, enabled and loaded)):
             button.configure(state="normal" if available and not busy else "disabled")
+        if app.setup_active:
+            self.toggle.configure(text="View progress…", state="normal")

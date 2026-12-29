@@ -1,26 +1,17 @@
-"""Graphical setup for the standalone Windows executable."""
+"""Standalone installation and shared local AI choices for both launchers."""
 
-import ctypes
+import gc
 import json
-from ctypes import wintypes
 from dataclasses import replace
 from pathlib import Path
-from queue import Empty, SimpleQueue
 import sys
-from threading import Event, Thread
-from time import monotonic
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-import traceback
-from typing import Callable
-from urllib.error import URLError
 import webbrowser
 
 from scripts.download_llm import MODEL_PRESETS, QWEN_9B
-
 from .branding import APP_NAME
 from . import __version__
-from .ai_setup import EngineDependencyError, prepare_ai
 from .app_icon import set_window_icon
 from .autostart import set_autostart
 from .config import (
@@ -33,51 +24,10 @@ from .install_location import (
     install_executable, installed_executable,
     remember_install_folder, setup_destination,
 )
-from .ui_style import BG_CARD, BODY_FONT, SEMIBOLD, style_dark_setup
-from .windows_theme import darken_window_frame, high_contrast_enabled
-
-
-VISUAL_CPP_DOWNLOADS = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"
-RECOMMENDED_MODEL = "qwen3.5-4b"
-SETUP_TITLE = f"{APP_NAME} Setup"
-GA_ROOT = 2
-FLASHW_TRAY = 0x02
-FLASHW_TIMERNOFG = 0x0C
-
-
-class _FlashWindowInfo(ctypes.Structure):
-    _fields_ = [
-        ("cbSize", wintypes.UINT),
-        ("hwnd", wintypes.HWND),
-        ("dwFlags", wintypes.DWORD),
-        ("uCount", wintypes.UINT),
-        ("dwTimeout", wintypes.DWORD),
-    ]
-
-
-_user32 = ctypes.WinDLL("user32")
-_user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
-_user32.GetAncestor.restype = wintypes.HWND
-_user32.GetForegroundWindow.argtypes = []
-_user32.GetForegroundWindow.restype = wintypes.HWND
-_user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-_user32.SetForegroundWindow.restype = wintypes.BOOL
-_user32.FlashWindowEx.argtypes = [ctypes.POINTER(_FlashWindowInfo)]
-_user32.FlashWindowEx.restype = wintypes.BOOL
-
-
-def _present_setup_result(window: tk.Tk) -> None:
-    """Restore setup and request attention until the user sees its result."""
-    if window.state() in ("iconic", "withdrawn"):
-        window.deiconify()
-    window.update_idletasks()
-    widget_hwnd = window.winfo_id()
-    hwnd = _user32.GetAncestor(widget_hwnd, GA_ROOT) or widget_hwnd
-    if _user32.GetForegroundWindow() == hwnd or _user32.SetForegroundWindow(hwnd):
-        return
-
-    flash = _FlashWindowInfo(ctypes.sizeof(_FlashWindowInfo), hwnd, FLASHW_TRAY | FLASHW_TIMERNOFG, 0, 0)
-    _user32.FlashWindowEx(ctypes.byref(flash))
+from .setup_job import Choice, RECOMMENDED_MODEL
+from .setup_ui import Surface
+from .ui_style import BODY_FONT, HINT_FONT, SEMIBOLD
+from .windows_theme import high_contrast_enabled
 
 
 def retained_preferences(root: Path) -> dict:
@@ -161,48 +111,16 @@ def cuda_prompt(parent: tk.Misc, fallback: str) -> bool | None:
     return answer
 
 
-def run_first_setup(
-    config: AppConfig, *, choose_folder: bool = False, parent: tk.Tk | None = None,
-    apply_ai: Callable[[AppConfig], None] | None = None, enable_gpu: GPU | None = None,
-    add_model: bool = False, locate: Path | None = None, devices: list[GPU] | None = None,
-) -> Path | None:
-    """Run the installer or open just its AI page from the running application."""
-    if is_msix and choose_folder:
+def install(config: AppConfig) -> Path | None:
+    if is_msix:
         raise RuntimeError("Windows manages the MSIX installation.")
-    window = tk.Tk() if parent is None else tk.Toplevel(parent)
-    window.withdraw()  # Keep the unfinished window hidden during device discovery and layout.
-    set_window_icon(window)
-    title = SETUP_TITLE if choose_folder else "Set up AI"
-    window.title(title)
-    window.resizable(False, False)
-    style = ttk.Style(window)
-    if not high_contrast_enabled():
-        window.configure(background=BG_CARD)
-        if "Setup.Checkbutton.indicator" not in style.element_names():
-            style_dark_setup(style)
-            # Retain the checkbox images for subsequent setup windows.
-            if parent is not None:
-                parent.setup_style = style
-
-        def style_title_bar(event: tk.Event) -> None:
-            if event.widget is window:
-                hwnd = _user32.GetAncestor(window.winfo_id(), GA_ROOT)
-                if hwnd:
-                    darken_window_frame(hwnd)
-
-        window.bind("<Map>", style_title_bar)
-    style.configure(".", font=BODY_FONT)
-    style.configure("SetupTitle.TLabel", font=(SEMIBOLD, 19))
-    text_wrap = window.winfo_pixels("5i")
-
-    content = ttk.Frame(window, padding=(24, 16))
-    content.grid(sticky="nsew")
-    content.columnconfigure(0, weight=1)
-    ttk.Label(content, text=f"{APP_NAME} {__version__}", style="SetupTitle.TLabel").grid(sticky="w")
-    recovering_installation = choose_folder and REGISTERED_INSTALL_FOLDER is not None
+    view = Surface(None, "Install TxtSense")
+    window, content, text_wrap = view.window, view.body, view.wrap
+    view.line("Install TxtSense", "SetupTitle.TLabel")
+    recovering_installation = REGISTERED_INSTALL_FOLDER is not None
     installation = ttk.Frame(content)
     installation.grid(sticky="ew")
-    instructions = "Choose your preferences. AI setup is optional on the next screen."
+    instructions = "Choose where to install TxtSense. You can add local AI in the next step."
     if recovering_installation:
         instructions = "Setup couldn’t find the previous installation’s settings. Review the installation folder and options below."
     setup_hint = ttk.Label(
@@ -213,94 +131,160 @@ def run_first_setup(
     )
     setup_hint.grid(sticky="w", pady=(4, 16))
 
-    controls = []
     suggested_folder = DEFAULT_INSTALL_FOLDER if recovering_installation and not APP_ROOT.is_dir() else APP_ROOT
     legacy_root = DEFAULT_INSTALL_FOLDER.parent / "QuickMeaningFinder"
-    if (choose_folder and not recovering_installation and not DEFAULT_INSTALL_FOLDER.exists()
+    if (not recovering_installation and not DEFAULT_INSTALL_FOLDER.exists()
             and has_retained_data(legacy_root)
             and not (legacy_root / "data" / "config.json").exists()):
         suggested_folder = legacy_root
     install_folder = tk.StringVar(window, str(suggested_folder))
-    if choose_folder:
-        storage = ttk.LabelFrame(installation, text="Installation location", padding=(12, 8))
-        storage.grid(sticky="ew", pady=(0, 12))
-        storage.columnconfigure(0, weight=1)
-        ttk.Label(
-            storage,
-            text=f"Choose a parent for the {APP_NAME} folder, or select a previous folder to reuse settings and Saved Terms.",
-            wraplength=text_wrap,
-        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
-        folder_entry = ttk.Entry(storage, textvariable=install_folder, state="readonly", width=44)
-        folder_entry.grid(row=1, column=0, sticky="ew", padx=(0, 8))
-
-        def browse() -> None:
-            folder = filedialog.askdirectory(
-                parent=window, title="Choose an installation location",
-                initialdir=Path(install_folder.get()).parent, mustexist=False,
-            )
-            if folder:
-                install_folder.set(str(setup_destination(Path(folder))))
-
-        browse_button = ttk.Button(storage, text="Browse…", command=browse)
-        browse_button.grid(row=1, column=1)
-        controls.append(browse_button)
-
-    modes = ttk.LabelFrame(installation, text=f"How would you like to use {APP_NAME}?", padding=(12, 8))
-    modes.grid(sticky="ew", pady=(10, 12))
-    mode = tk.StringVar(window, "hotkey")
-    if config.auto_float_button:
-        mode.set("instant" if config.instant_explain_mode else "button")
-    hotkey = " + ".join(key.strip() for key in config.hotkey.split("+"))
-    for value, label in (
-        ("button", "Floating buttons · Explain or Ask (Ask requires local AI)"),
-        ("instant", "Instant explain · Automatically explain text when selected"),
-        ("hotkey", f"Keyboard only · Select text and press {hotkey} to explain"),
-    ):
-        choice = ttk.Radiobutton(modes, text=label, value=value, variable=mode)
-        choice.grid(sticky="w", pady=2)
-        controls.append(choice)
-    shortcut_hint = f"With local AI, press {config.ask_hotkey} to ask about selected text."
-    if config.selection_toggle_hotkey:
-        shortcut_hint += f" Press {config.selection_toggle_hotkey} to switch between selection buttons and keyboard only."
+    storage = ttk.LabelFrame(installation, text="Installation location", padding=(12, 8))
+    storage.grid(sticky="ew", pady=(0, 12))
+    storage.columnconfigure(0, weight=1)
     ttk.Label(
-        modes,
-        text=shortcut_hint,
+        storage,
+        text=f"Choose a parent for the {APP_NAME} folder, or select a previous folder to reuse settings and Saved Terms.",
         wraplength=text_wrap,
-        style="SetupHint.TLabel",
-    ).grid(sticky="w", pady=(5, 0))
+    ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+    folder_entry = ttk.Entry(storage, textvariable=install_folder, state="readonly", width=44)
+    folder_entry.grid(row=1, column=0, sticky="ew", padx=(0, 8))
 
-    if choose_folder:
-        def show_restore_options(*_args) -> None:
-            if (Path(install_folder.get()) / RETAINED_CONFIG).is_file():
-                modes.grid_remove()
-                setup_hint.configure(text="Your previous settings and model choices will be restored. Review the launch options below.")
-            else:
-                modes.grid()
-                setup_hint.configure(text=instructions)
-
-        install_folder.trace_add("write", show_restore_options)
-        show_restore_options()
-
-    start_on_sign_in = tk.BooleanVar(window, True)
-    desktop_shortcut = tk.BooleanVar(window, False)
-    if choose_folder:
-        launch_options = ttk.Frame(installation)
-        launch_options.grid(sticky="ew", pady=(0, 8))
-        startup = ttk.Checkbutton(
-            launch_options, text="Start automatically when I boot Windows", variable=start_on_sign_in,
+    def browse() -> None:
+        folder = filedialog.askdirectory(
+            parent=window, title="Choose an installation location",
+            initialdir=Path(install_folder.get()).parent, mustexist=False,
         )
-        startup.grid(sticky="w")
-        ttk.Label(
-            launch_options, text="You can change this later in Settings → General.",
-            wraplength=text_wrap, style="SetupHint.TLabel",
-        ).grid(sticky="w", padx=(22, 0), pady=(0, 3))
-        desktop = ttk.Checkbutton(launch_options, text="Create a desktop shortcut", variable=desktop_shortcut)
-        desktop.grid(sticky="w")
-        controls.extend((startup, desktop))
+        if folder:
+            install_folder.set(str(setup_destination(Path(folder))))
 
-    ai_page = ttk.Frame(content)
-    ai_page.grid(row=1, column=0, sticky="ew")
-    ai_page.columnconfigure(0, weight=1)
+    browse_button = ttk.Button(storage, text="Browse…", command=browse)
+    browse_button.grid(row=1, column=1)
+
+    def show_restore_options(*_args):
+        restore = (Path(install_folder.get()) / RETAINED_CONFIG).is_file()
+        setup_hint.configure(text="Restore previous settings and models from this folder." if restore else instructions)
+
+    install_folder.trace_add("write", show_restore_options)
+    show_restore_options()
+    startup = tk.BooleanVar(window, False)
+    desktop = tk.BooleanVar(window, False)
+    ttk.Checkbutton(installation, text="Start TxtSense when I sign in", variable=startup).grid(sticky="w")
+    ttk.Checkbutton(installation, text="Create a desktop shortcut", variable=desktop).grid(sticky="w")
+    result = None
+
+    def submit():
+        nonlocal result
+        root = Path(install_folder.get())
+        restore = (root / RETAINED_CONFIG).is_file()
+        if restore and not messagebox.askokcancel(
+            "Restore previous settings", f"Reinstall TxtSense in this folder?\n\n{root}\n\n"
+            "Only continue if you trust these settings and models. The startup and desktop "
+            "shortcut choices on this screen will apply.", parent=window,
+        ):
+            return
+        primary.configure(state="disabled", text="Installing…")
+        window.update_idletasks()
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            if (root / "data/config.json").exists():
+                raise FileExistsError("This folder already contains settings. Choose another folder.")
+            if restore:
+                retained_preferences(root)
+            elif (root / RETAINED_CONFIG).exists():
+                raise FileExistsError("Check the retained profile before continuing.")
+            target = installed_executable(root)
+            install_executable(Path(sys.executable), target)
+            install_executable(Path(sys.executable), root / UNINSTALLER_NAME)
+            if restore:
+                restore_preferences(root)
+            else:
+                pending = replace(config, ai_enabled=False, gpu_layers=0, cache_enabled=False,
+                                  model_path=root / "models" / MODEL_PRESETS[RECOMMENDED_MODEL]["filename"],
+                                  server_exe=root / "runtime/llama/llama-server.exe",
+                                  auto_float_button=True, instant_explain_mode=False, onboarding_pending=True)
+                saved = save_user_config(pending, root=root)
+                try:
+                    remember_install_folder(root)
+                except OSError:
+                    saved.unlink(missing_ok=True)
+                    raise
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Installation failed", str(error), parent=window)
+            primary.configure(state="normal", text="Try again")
+            return
+        try:
+            set_autostart(startup.get(), executable=target)
+        except OSError:
+            messagebox.showwarning(APP_NAME, "Check Windows startup in Settings.", parent=window)
+        if desktop.get():
+            try:
+                create_desktop_shortcut(target)
+            except (OSError, ImportError):
+                messagebox.showwarning(APP_NAME, "Couldn’t create the desktop shortcut.", parent=window)
+        result = root
+        window.destroy()
+
+    primary = ttk.Button(view.footer, text="Install & continue", command=submit, style="SetupPrimary.TButton")
+    primary.pack(side="right")
+    ttk.Button(view.footer, text="Cancel", command=window.destroy).pack(side="right", padx=8)
+    view.present(primary)
+    window.mainloop()
+    return result
+
+
+def first_choice(config: AppConfig) -> Choice | None:
+    choice = run_first_setup(config)
+    # Dispose of the first Tk interpreter on the main thread before starting workers.
+    gc.collect()
+    return choice
+
+
+def run_first_setup(
+    config: AppConfig, *, choose_folder: bool = False, parent: tk.Tk | None = None,
+    enable_gpu: GPU | None = None, add_model: bool = False, locate: Path | None = None,
+    devices: list[GPU] | None = None,
+) -> Choice | Path | None:
+    """Collect consent only. The tray process owns all AI work after this closes."""
+    if choose_folder:
+        return install(config)
+    from .about_ui import show_licenses
+
+    first = parent is None
+    view = Surface(parent, "Set up TxtSense" if first else "Set up AI", contrast=high_contrast_enabled())
+    window, content, text_wrap = view.window, view.body, view.wrap
+    if first:
+        view.line("Understand what you read,\nright where you read it.", "SetupTitle.TLabel")
+        view.line("Select a word for an offline English definition. Add local AI to explain passages, "
+                  "translate and ask questions.")
+    else:
+        view.line("Set up local AI", "SetupTitle.TLabel")
+    panel = ttk.Frame(content, style="ModelPanel.TFrame", padding=(12, 10))
+    panel.grid(sticky="ew", pady=(6, 4))
+    summary = ttk.Label(panel, style="PanelTitle.TLabel", font=(SEMIBOLD, 12), wraplength=text_wrap - 24)
+    summary.pack(anchor="w")
+    hint = ttk.Label(panel, style="PanelHint.TLabel", font=HINT_FONT, wraplength=text_wrap - 24)
+    hint.pack(anchor="w", pady=(3, 0))
+    advanced = ttk.Frame(content)
+    advanced.columnconfigure(0, weight=1)
+    expanded = not first
+    initialized = False
+
+    def customize():
+        nonlocal expanded
+        expanded = not expanded
+        if expanded:
+            advanced.grid()
+            load_devices()
+        else:
+            advanced.grid_remove()
+        customize_button.configure(text="Hide options" if expanded else "Customize AI setup…")
+        change()
+
+    customize_button = ttk.Button(content, text="Customize AI setup…", style="Link.TButton", command=customize)
+    if first:
+        customize_button.grid(sticky="w", pady=(2, 8))
+    advanced.grid(sticky="ew")
+    ai_page = advanced
     models = ttk.LabelFrame(ai_page, text="Set up AI", padding=(12, 8))
     models.grid(sticky="ew", pady=(10, 8))
     models.columnconfigure(0, weight=1)
@@ -314,7 +298,7 @@ def run_first_setup(
     all_installed = len(installed) == len(paths)
     if add_model:
         selected = next((key for key in paths if key not in installed), None)
-    elif choose_folder:
+    elif first or (not config.ai_enabled and not config.known_models):
         selected = RECOMMENDED_MODEL
     else:
         selected = next((key for key, path in paths.items() if path == config.model_path), None)
@@ -348,39 +332,44 @@ def run_first_setup(
             local_file.set(path)
             location.xview_moveto(1)
 
-    def update_method() -> None:
-        status.set("")
+
+    def change(*args):
+        local_mode = method.get() == "local"
+        reuse = not local_mode and is_gguf(paths[model.get()])
+        summary.configure(text="Existing GGUF model" if local_mode else preset_labels[model.get()])
+        if local_mode:
+            note = "TxtSense reads your file in place."
+        elif reuse:
+            note = "Model found. TxtSense will verify it on this PC."
+        else:
+            note = "Download from Hugging Face\nYou can use the dictionary while the model downloads."
+        device = backend_choice.get() if initialized else "Automatic processing"
+        hint.configure(text=f"{device} · {note}")
+        if first:
+            primary.configure(text="Use model & continue" if local_mode or reuse else "Download & continue")
         for name, frame in panels.items():
             if method.get() == name or (name == "download" and all_installed):
                 frame.grid()
             else:
                 frame.grid_remove()
-        if method.get() == "skip":
-            acceleration.grid_remove()
-        else:
-            acceleration.grid()
 
     panels = {}
-    choices = [("download", "Download a recommended model"), ("local", "Use an existing GGUF model")]
-    if choose_folder:
-        choices.append(("skip", "Continue without AI"))
+    choices = [("download", "Choose a preset"), ("local", "Use an existing GGUF model")]
     for index, (key, label) in enumerate(choices):
-        button = ttk.Radiobutton(models, text=label, value=key, variable=method, command=update_method)
+        button = ttk.Radiobutton(models, text=label, value=key, variable=method, command=change)
         button.grid(row=index * 2, column=0, sticky="w", pady=4)
         if key == "download" and all_installed:
             button.state(["disabled"])
-        else:
-            controls.append(button)
+
         panels[key] = ttk.Frame(models)
         panels[key].grid(row=index * 2 + 1, column=0, sticky="ew", padx=(22, 0), pady=(0, 6))
 
     for key, label in preset_labels.items():
-        choice = ttk.Radiobutton(panels["download"], text=label, value=key, variable=model)
+        choice = ttk.Radiobutton(panels["download"], text=label, value=key, variable=model, command=change)
         choice.grid(sticky="w", pady=2)
         if key in installed:
             choice.state(["disabled"])
-        else:
-            controls.append(choice)
+
     download_hint = f"{APP_NAME} downloads each model once. Keep the file to avoid downloading it again."
     if installed:
         download_hint = f"Models already in your {APP_NAME} models folder are grayed out."
@@ -394,7 +383,7 @@ def run_first_setup(
     location.grid(row=0, column=0, sticky="ew", padx=(0, 8))
     browse_file = ttk.Button(local, text="Browse…", command=browse_model)
     browse_file.grid(row=0, column=1)
-    controls.append(browse_file)
+
     ttk.Label(
         local, text=f"Choose a chat or instruction-tuned GGUF. {APP_NAME} reads it in place. Response quality varies by model.",
         style="SetupHint.TLabel", wraplength=text_wrap,
@@ -404,260 +393,84 @@ def run_first_setup(
         ttk.Label(local, textvariable=missing_message, wraplength=text_wrap).grid(
             row=2, column=0, columnspan=2, sticky="w",
         )
-    if choose_folder:
-        ttk.Label(
-            panels["skip"], text="Use the offline dictionary. Set up AI later in Settings → Local AI.",
-            style="SetupHint.TLabel", wraplength=text_wrap,
-        ).grid(sticky="w")
 
     acceleration = ttk.Frame(ai_page)
     acceleration.grid(sticky="ew", pady=(0, 8))
-    if devices is None:
-        devices = detect_gpus()
-    preferred = preferred_gpu(config, devices)
-    gpu = enable_gpu or preferred or next(iter(devices), None)
-    checked = bool(enable_gpu or (preferred and (config.gpu_layers or not config.ai_enabled)))
-    ttk.Label(
-        acceleration, text=("GGUF files downloaded from Hugging Face stay in the app’s models folder. "
-                            "AI runs locally and can make mistakes. Report responses in Settings → About."
-                            if is_msix else
-                            f"Downloaded GGUF files stay in the {APP_NAME} models folder."),
-        style="SetupHint.TLabel", wraplength=text_wrap,
-    ).grid(sticky="w", pady=(0, 5))
+    acceleration.columnconfigure(0, weight=1)
     ttk.Label(acceleration, text="AI processing").grid(sticky="w")
-    options = ["CPU"] + [f"{card.device} · {card.name}" for card in devices]
-    backend_choice = ttk.Combobox(
-        acceleration, name="processing", style="Setup.TCombobox", font=BODY_FONT,
-        state="readonly", values=options, width=38,
-    )
-    backend_choice.current(devices.index(gpu) + 1 if checked and gpu in devices else 0)
+    backend_choice = ttk.Combobox(acceleration, name="processing", style="Setup.TCombobox",
+                                  font=BODY_FONT, state="readonly", width=38)
     backend_choice.grid(sticky="ew", pady=(4, 0))
-    controls.append(backend_choice)
+    backend_choice.bind("<<ComboboxSelected>>", change)
+
+    def load_devices():
+        nonlocal initialized, devices
+        if initialized:
+            return
+        devices = devices if devices is not None else detect_gpus()
+        preferred = enable_gpu or preferred_gpu(config, devices)
+        options = ["CPU"] + [f"{card.device} · {card.name}" for card in devices]
+        backend_choice.configure(values=options)
+        use_gpu = enable_gpu or config.gpu_layers or not config.ai_enabled
+        backend_choice.current(devices.index(preferred) + 1 if use_gpu and preferred in devices else 0)
+        initialized = True
+
+    if expanded:
+        load_devices()
     cache_choice = tk.BooleanVar(window, config.cache_enabled)
     cache_button = ttk.Checkbutton(
         acceleration, name="cache_enabled", variable=cache_choice,
         text="Keep AI explanations on this PC for faster lookups",
     )
     cache_button.grid(sticky="w", pady=(8, 2))
-    controls.append(cache_button)
+
     ttk.Label(
         acceleration, text=("Windows protects the cache. Ask and follow-ups are excluded. "
                             "Clear entries in Settings → Storage."),
         style="SetupHint.TLabel", wraplength=text_wrap,
     ).grid(sticky="w")
-    update_method()
-    if choose_folder:
-        ai_page.grid_remove()
+
+    if first:
+        view.line("TxtSense watches for selections and shortcuts. If it needs Ctrl+C, it tries to restore "
+                  "your clipboard. Restoration can fail. AI answers can be inaccurate.", "SetupHint.TLabel")
+        view.line("Tray menu by pystray 0.19.5 (LGPL v3 or later). See licenses for source instructions.",
+                  "SetupHint.TLabel")
+        links = ttk.Frame(content)
+        links.grid(sticky="w")
+        ttk.Button(links, text="Privacy", style="Link.TButton", command=lambda: webbrowser.open(
+            "https://sidk2003.github.io/TxtSense/privacy.html")).pack(side="left")
+        ttk.Button(links, text="Third-party licenses", style="Link.TButton", command=lambda: show_licenses(window)).pack(side="left", padx=6)
     else:
-        installation.grid_remove()
+        view.line("Downloads from Hugging Face stay in your models folder. AI can make mistakes.", "SetupHint.TLabel")
+    error = ttk.Label(content, textvariable=status, wraplength=text_wrap)
+    status.trace_add("write", lambda *_: error.grid(sticky="w") if status.get() else error.grid_remove())
+    result = None
 
-    ttk.Label(content, textvariable=status, wraplength=text_wrap).grid(sticky="w")
-    progress_row = content.grid_size()[1]
-    progress = ttk.Progressbar(content, maximum=100)
-    buttons = ttk.Frame(content)
-    buttons.grid(row=progress_row + 1, column=0, sticky="e", pady=(10, 0))
-
-    events = SimpleQueue()
-    cancelled = Event()
-    worker = None
-    completed_root = None
-
-    def prepare(root: Path, preset: str, path: Path, selected_gpu: GPU | None, selection_mode: str,
-                download_cuda: bool, cache_enabled: bool) -> None:
-        last_message = None
-
-        def report(file_name: str, downloaded: int = 0, total: int = 0) -> None:
-            nonlocal last_message
-            if cancelled.is_set():
-                raise InterruptedError("Setup cancelled.")
-            now = monotonic()
-            if downloaded and downloaded != total and last_message is not None and now - last_message < 0.1:
-                return
-            last_message = now
-            events.put(("progress", (file_name, downloaded, total)))
-
-        try:
-            candidate = replace(config, cache_enabled=cache_enabled)
-            if choose_folder:
-                report("Preparing the installation folder")
-                root.mkdir(parents=True, exist_ok=True)
-                if (root / "data" / "config.json").exists():
-                    raise FileExistsError("This folder already contains a settings file. Choose another folder.")
-                target = installed_executable(root)
-                if preset == "restore":
-                    retained_preferences(root)
-                elif (root / RETAINED_CONFIG).exists():
-                    raise FileExistsError("Retained settings found. Restart setup to restore them.")
-                candidate.server_exe = root / "runtime" / "llama" / "llama-server.exe"
-                candidate.model_path = root / "models" / MODEL_PRESETS[RECOMMENDED_MODEL]["filename"]
-                candidate.auto_float_button = selection_mode != "hotkey"
-                candidate.instant_explain_mode = selection_mode == "instant"
-            if download_cuda:
-                from . import store_cuda
-                store_cuda.install(report, root)
-            if preset != "restore":
-                candidate = prepare_ai(
-                    candidate, root, preset, path, selected_gpu, report, cancelled,
-                    relocate=locate if preset == "local" else None,
-                    manually_added=picked_file and preset == "local",
-                )
-            if choose_folder:
-                report(f"Installing {APP_NAME}")
-                source = Path(sys.executable)
-                install_executable(source, target)
-                install_executable(source, root / UNINSTALLER_NAME)
-            events.put(("ready", (root, candidate, preset == "restore")))
-        except Exception as error:
-            if not cancelled.is_set():
-                traceback.print_exc()
-            events.put(("failed", error))
-
-    def show_error(error: Exception) -> None:
-        nonlocal worker
-        worker = None
-        progress.stop()
-        progress.grid_remove()
-        if isinstance(error, URLError):
-            status.set("Download failed. Check your connection or choose a local GGUF with CPU mode.")
-        else:
-            status.set(f"Setup couldn’t finish. {error}")
-        if backend_choice.current() > 0:
-            status.set(status.get() + " Try CPU under AI processing.")
-        if isinstance(error, EngineDependencyError):
-            runtime_link.grid(row=progress_row + 2, column=0, sticky="e")
-        for control in controls:
-            control.state(["!disabled"])
-        start_button.configure(text="Try again", state="normal")
-        start_button.focus_set()
-        window.title(f"{title} failed")
-        _present_setup_result(window)
-
-    def show_completion(summary: str) -> None:
-        for child in content.winfo_children():
-            child.destroy()
-        heading = "Installation complete" if choose_folder else "Setup complete"
-        ttk.Label(content, text=heading, style="SetupTitle.TLabel").grid(sticky="w")
-        ttk.Label(content, text=summary, wraplength=text_wrap).grid(sticky="w", pady=(10, 6))
-        ttk.Label(
-            content,
-            text="After launch, click the magnifying glass in your system tray to open Settings.",
-            wraplength=text_wrap,
-        ).grid(sticky="w")
-        launch_button = ttk.Button(
-            content, text=f"Launch {APP_NAME}", command=window.destroy, style="SetupPrimary.TButton",
-        )
-        launch_button.grid(sticky="e", pady=(16, 0))
-        launch_button.focus_set()
-        window.protocol("WM_DELETE_WINDOW", window.destroy)
-        _present_setup_result(window)
-
-    def poll() -> None:
-        nonlocal completed_root
-        while True:
+    def accept(choice):
+        nonlocal result
+        if first:
             try:
-                event, payload = events.get_nowait()
-            except Empty:
-                window.after(75, poll)
+                update_user_config({"onboarding_pending": False, "auto_float_button": True,
+                                    "instant_explain_mode": False, "ai_enabled": False,
+                                    "cache_enabled": False, "gpu_layers": 0,
+                                    "model_path": "models/" + MODEL_PRESETS[RECOMMENDED_MODEL]["filename"]})
+            except (OSError, ValueError):
+                status.set("Could not save settings. Check folder permissions and try again.")
                 return
+        result = choice
+        window.destroy()
 
-            if not cancelled.is_set() and event == "progress":
-                label, done, total = payload
-                if total:
-                    progress.stop()
-                    progress.configure(mode="determinate", value=100 * done / total)
-                    status.set(f"{label} · {done / 1e6:,.0f} of {total / 1e6:,.0f} MB")
-                else:
-                    if str(progress["mode"]) != "indeterminate":
-                        progress.configure(mode="indeterminate")
-                        progress.start(16)
-                    status.set(f"{label} · {done / 1e6:,.0f} MB" if done else f"{label}…")
-                continue
-            if event == "progress":
-                continue
-            progress.stop()
-            if cancelled.is_set():
-                window.destroy()
-                return
-            if event == "failed":
-                show_error(payload)
-                return
-            root, candidate, restoring = payload
-            try:
-                if apply_ai is not None:
-                    apply_ai(candidate)
-                    completed_root = root
-                    window.destroy()
-                    return
-                if restoring:
-                    restore_preferences(root)
-                else:
-                    saved_config = save_user_config(candidate, root=root)
-                    if choose_folder:
-                        try:
-                            remember_install_folder(root)
-                        except OSError:
-                            saved_config.unlink(missing_ok=True)
-                            raise
-            except (OSError, ValueError) as error:
-                show_error(error)
-                return
-            failures = []
-            if choose_folder:
-                executable = installed_executable(root)
-                try:
-                    set_autostart(start_on_sign_in.get(), executable=executable)
-                except OSError:
-                    traceback.print_exc()
-                    failures.append("Couldn’t change Windows startup. You can change it in Settings.")
-                if desktop_shortcut.get():
-                    try:
-                        create_desktop_shortcut(executable)
-                    except (OSError, ImportError):
-                        traceback.print_exc()
-                        failures.append("Couldn’t create the desktop shortcut. You can launch the app from its installation folder.")
-            completed_root = root
-            if restoring:
-                show_completion("Your previous settings and model choices were restored.")
-            elif candidate.ai_enabled:
-                show_completion(f"Selected model · {candidate.model_path.name}")
-            else:
-                show_completion("Dictionary only · Set up AI later in Settings → Local AI.")
-            if failures:
-                messagebox.showwarning(f"{APP_NAME} installed", "\n\n".join(failures), parent=window)
-            return
-
-    def start() -> None:
-        nonlocal worker
-        root = Path(install_folder.get())
-        restoring = choose_folder and (root / RETAINED_CONFIG).is_file()
-        if restoring:
-            if not messagebox.askokcancel(
-                "Restore previous settings",
-                f"Reinstall {APP_NAME} in this folder?\n\n{root}\n\n"
-                "Your previous selection mode, settings and model paths will be restored. "
-                "The startup and desktop shortcut choices on this screen will apply. "
-                "Only continue if you trust the files in this folder.",
-                parent=window,
-            ):
-                return
-        elif choose_folder and installation.winfo_manager():
-            installation.grid_remove()
-            ai_page.grid()
-            update_method()
-            back_button.pack(side="right", padx=8, before=cancel_button)
-            start_button.configure(text="Install")
-            return
-        preset = model.get() if method.get() == "download" else method.get()
-        if restoring:
-            preset = "restore"
+    def submit():
+        preset = model.get() if method.get() == "download" else "local"
         if preset == "local" and not local_file.get():
             browse_model()
             if not local_file.get():
                 return
-        index = backend_choice.current()
+        index = backend_choice.current() if initialized else 0
         selected_gpu = devices[index - 1] if index > 0 else None
+        root = APP_ROOT
         download_cuda = False
-        if preset not in ("skip", "restore") and selected_gpu and selected_gpu.backend == "cuda":
+        if selected_gpu and selected_gpu.backend == "cuda":
             from . import store_cuda
             if not store_cuda.installed(root):
                 fallback = next((card for card in devices if card.backend == "vulkan"
@@ -670,60 +483,20 @@ def run_first_setup(
                 else:
                     selected_gpu = fallback
                     backend_choice.current(devices.index(fallback) + 1 if fallback else 0)
-        window.title(title)
-        for control in controls:
-            control.state(["disabled"])
-        start_button.state(["disabled"])
-        runtime_link.grid_remove()
-        status.set("Checking for existing downloads…")
-        progress.grid(row=progress_row, column=0, sticky="ew", pady=(8, 0))
-        progress.configure(mode="indeterminate")
-        progress.start(16)
-        worker = Thread(
-            target=prepare, args=(root, preset, Path(local_file.get()), selected_gpu, mode.get(), download_cuda,
-                                  cache_choice.get() if preset != "skip" else config.cache_enabled),
-            name="AISetup",
-        )
-        worker.start()
-        window.after(75, poll)
 
-    def close() -> None:
-        if worker is None:
-            window.destroy()
-            return
-        cancelled.set()
-        cancel_button.state(["disabled"])
-        status.set("Cancelling setup…")
+        accept(Choice(preset, Path(local_file.get()), not initialized, selected_gpu, download_cuda,
+                      cache_choice.get(), locate if preset == "local" else None, picked_file and preset == "local"))
 
-    def back() -> None:
-        ai_page.grid_remove()
-        installation.grid()
-        status.set("")
-        runtime_link.grid_remove()
-        back_button.pack_forget()
-        start_button.configure(text="Next")
-
-    back_button = ttk.Button(buttons, text="Back", command=back)
-    controls.append(back_button)
-    start_button = ttk.Button(
-        buttons, text="Next" if choose_folder else "Set up AI", command=start, style="SetupPrimary.TButton",
-    )
-    start_button.pack(side="right", padx=(8, 0))
-    cancel_button = ttk.Button(buttons, text="Cancel", command=close)
-    cancel_button.pack(side="right")
-    runtime_link = ttk.Button(
-        content, text="Open Microsoft’s runtime downloads", command=lambda: webbrowser.open(VISUAL_CPP_DOWNLOADS)
-    )
-    window.protocol("WM_DELETE_WINDOW", close)
-    window.update_idletasks()
-    window.deiconify()
-    if parent is None:
+    primary = ttk.Button(view.footer, text="Set up AI", command=submit, style="SetupPrimary.TButton")
+    primary.pack(side="right")
+    ttk.Button(view.footer, text="Continue without AI" if first else "Cancel",
+               command=(lambda: accept(Choice("skip"))) if first else window.destroy).pack(side="right", padx=8)
+    change()
+    if first:
+        advanced.grid_remove()
+    view.present(primary)
+    if first:
         window.mainloop()
     else:
-        window.bind("<Destroy>", lambda event: cancelled.set() if event.widget is window else None)
-        window.lift()
-        window.focus_force()
         parent.wait_window(window)
-    # Break the recursive callback cycle on the Tk thread before another setup.
-    poll = None
-    return completed_root
+    return result

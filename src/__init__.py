@@ -1,3 +1,3 @@
 """TxtSense — lightweight local-LLM quick explanation tool."""
 
-__version__ = "1.8.9"
+__version__ = "1.9.0"

@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.9.0
+
+- The Windows installer and Store edition share a first-run screen. Only the EXE asks for an installation folder. Existing profiles skip onboarding.
+- Start reading offline while the optional Qwen3.5 4B model downloads and passes a local check. Try a real definition on the completion screen, close it and track or cancel setup under Settings → Local AI.
+- Ask shows how to set up AI or view progress until the model is ready. Once ready, use Ask without restarting.
+- New users start with selection buttons enabled. Sign-in startup, Instant Explain and AI caching are opt-in.
+
 ## v1.8.9
 
 - AI setup offers optional local caching. New profiles start with caching off. Upgrades keep the existing choice.

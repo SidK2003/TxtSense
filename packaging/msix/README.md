@@ -4,7 +4,7 @@ This unsigned Windows 10/11 x64 build uses a development identity. The interacti
 
 Click the tray icon for Settings. Right-click for **Open settings**, **Saved terms**, **Selection mode** and **Exit TxtSense**. Hover to check the mode and AI status.
 
-### Preview 1.8.9.0
+### Preview 1.9.0.0
 
 On a fresh profile, AI setup starts with caching off. Select **Keep AI explanations on this PC for faster lookups** to reuse completed explanations. Ask and follow-ups bypass the cache. An update preserves the previous choice. To stop reuse, uncheck **Cache explanations locally** under **General → Advanced settings → Preferences**, save and restart. **Settings → Storage** lets you clear the retained entries even with caching off.
 
@@ -16,7 +16,7 @@ Open **Settings → About** and select **Report AI response by email…** to see
 
 ## Try the preview
 
-1. Start TxtSense and accept the introduction. Highlight “sunrise” and press Ctrl+Shift+Space. The English dictionary works without a model, internet access or a GPU.
+1. Start TxtSense and choose **Continue without AI**. Try **Explain “curiosity”**. On another fresh profile choose **Download & continue**, close the completion screen and look up a word while Qwen3.5 4B downloads. Open **Settings → Local AI → View progress** to check or cancel. Verify that Ask works without restarting after validation. Highlight “sunrise” and press Ctrl+Shift+Space. The English dictionary works without a model, internet access or a GPU.
 2. Click the gold tray icon to open Settings. Choose **Local AI → Set up AI**. Select **Use an existing GGUF model** and browse to a trusted local chat or instruction model. TxtSense reads it in place. Alternatively, choose a preset to download from Hugging Face. Downloads use pinned revisions and SHA-256 checks before replacing a file.
 3. Under **AI processing**, setup selects a dedicated Vulkan GPU when available and CPU otherwise. You can select integrated Vulkan or supported CUDA devices manually. CUDA requires a compatible NVIDIA driver. Confirm **Download CUDA** to fetch about 770 MB from the official llama.cpp GitHub release. **Use Vulkan instead** selects Vulkan on the same NVIDIA card without downloading CUDA. CPU is offered when no matching Vulkan device is present. Closing the prompt returns to setup. A card can appear under both APIs. TxtSense checks the engine and tests generation before saving the choice.
 4. Select “The meeting was postponed until Monday.” Press Ctrl+Shift+Space for Explain or Ctrl+Alt+Space for Ask. Try “When is the meeting?” and a follow-up. Under **Settings → Local AI**, choose **Change** next to Processing to switch engines. Use **Manage models** to select another model or **Disable AI** to return to dictionary mode.

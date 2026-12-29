@@ -235,6 +235,8 @@ def exercise_settings():
             app.config = AppConfig(ai_enabled=False, model_path=Path("long-model-" * 18 + ".gguf"))
             app._gpu_fallback_notice = None
             app._model_switch_status = None
+            app.setup_job = None
+            app.setup_active = False
             app._ai_action.return_value = "Set up AI"
             app.server.is_running.return_value = False
             app.selection_mode.return_value = "float_button"

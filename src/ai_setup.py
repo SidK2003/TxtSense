@@ -130,6 +130,7 @@ def probe_model(config: AppConfig, root: Path, cancelled: Event) -> None:
 def prepare_ai(
     config: AppConfig, root: Path, preset: str, local_path: Path, gpu: GPU | None,
     report: Callable, cancelled: Event, *, relocate: Path | None = None, manually_added: bool = False,
+    validate: Callable | None = None,
 ) -> AppConfig:
     if preset == "skip":
         return replace(config, ai_enabled=False, gpu_layers=0)
@@ -144,10 +145,6 @@ def prepare_ai(
         download_model(preset, force=not candidate.has_model(), progress=report, models_dir=models)
     report("Checking the AI engine")
     candidate = select_engine(candidate, root, gpu, report)
-    report("Testing the model with a short explanation")
-    probe_model(candidate, root, cancelled)
-    if cancelled.is_set():
-        raise InterruptedError("Setup cancelled.")
     known = [item for item in config.known_models if item != relocate]
     if path not in known:
         known.append(path)
@@ -156,4 +153,8 @@ def prepare_ai(
     if (manually_added or relocate in config.manual_models) and path not in manual:
         manual.append(path)
     candidate.manual_models = tuple(manual)
+    report("Testing the model with a short explanation")
+    (validate or probe_model)(candidate, root, cancelled)
+    if cancelled.is_set():
+        raise InterruptedError("Setup cancelled.")
     return candidate

@@ -52,7 +52,9 @@ from typing import Callable
 from scripts.download_llm import MODEL_PRESETS
 
 from .branding import APP_NAME, LEGACY_NAME
-from .ai_setup import prepare_ai, select_engine
+from .ai_setup import prepare_ai, probe_model, select_engine
+from .setup_job import Choice, SetupJob
+from .setup_ui import show_progress
 from .autostart import is_autostart_enabled, set_autostart
 from .cache_db import DefinitionCache
 from .capture import (
@@ -94,6 +96,9 @@ from .settings_ui import show_settings, refresh_settings
 
 class QuickMeaningApp:
     """Connects capture hooks, SQLite cache, local LLM server, popup UI, and tray."""
+
+    setup_job: SetupJob | None = None
+    setup_active = False
 
     def __init__(self, enable_tray: bool = True) -> None:
         self.config = load_config(
@@ -198,10 +203,10 @@ class QuickMeaningApp:
                 ai_status=self._tray_ai_status,
                 open_settings=lambda: self.popup.post_callback(lambda: show_settings(self)),
                 open_saved_terms=self.popup.post_open_saved_terms,
-                on_exit=self.shutdown,
+                on_exit=lambda: self.popup.post_callback(self._exit_requested),
             )
 
-    def start(self, test_term: str | None = None) -> None:
+    def start(self, test_term: str | None = None, *, onboarding: Choice | None = None) -> None:
         """Start watchdog, hotkey/mouse hooks, tray icon, and enter UI loop."""
         self.server.start_watchdog()
         hotkey_active = True
@@ -251,6 +256,11 @@ class QuickMeaningApp:
             self.tray.notify("Could not protect some local data. Older entries may still be "
                              "unencrypted. Restart TxtSense to retry.")
 
+        if onboarding is not None:
+            if onboarding.preset != "skip":
+                self._start_setup(onboarding)
+            show_progress(self, welcome=True)
+
         if test_term:
             x, y = get_cursor_pos()
             self._start_lookup(test_term, x, y)
@@ -260,6 +270,16 @@ class QuickMeaningApp:
         finally:
             self.shutdown()
 
+    def _exit_requested(self):
+        if self.setup_active:
+            from tkinter import messagebox
+            if not messagebox.askokcancel(
+                "Quit TxtSense?", "Quitting stops AI setup. Retry from Local AI in Settings. "
+                "Incomplete downloads will start over.", parent=self.popup.root,
+            ):
+                return
+        threading.Thread(target=self.shutdown, name="TrayExit").start()
+
     def shutdown(self) -> None:
         """Cleanly stop tray, hooks, streams, SQLite cache, and llama-server."""
         with self._shutdown_lock:
@@ -267,6 +287,8 @@ class QuickMeaningApp:
                 return
             self._is_shutting_down = True
             self._switch_cancel.set()
+            if self.setup_active:
+                self.setup_job.cancelled.set()
 
         self._dismiss_capture()
         self._cancel_active_stream()
@@ -276,6 +298,8 @@ class QuickMeaningApp:
             print("[capture] Timed out waiting for clipboard cleanup during shutdown.")
         if self.tray is not None:
             self.tray.stop()
+        if self.setup_job is not None:
+            self.setup_job.thread.join()
         self.server.shutdown()
         with self._cache_lock:
             if self.cache is not None:
@@ -324,6 +348,11 @@ class QuickMeaningApp:
     def _tray_ai_status(self) -> str:
         if self.hotkey_listener.conflicts:
             return "Shortcut unavailable · Open settings"
+        if self.setup_active:
+            progress = self.setup_job.progress
+            if progress.total:
+                return f"AI download {progress.fraction:.0f}%"
+            return "Setting up AI…"
         if self._model_switch_status:
             return "AI busy"
         if not self.config.ai_enabled:
@@ -406,7 +435,7 @@ class QuickMeaningApp:
     def _ai_action(self) -> str | None:
         """Return the recovery action for the popup and tray, or None when ready."""
         if not self.config.ai_enabled:
-            return "Set up AI"
+            return "View progress" if self.setup_active else "Set up AI"
         if not self.config.model_path.is_file():
             return "Locate model"
         if not self.config.server_exe.is_file():
@@ -418,6 +447,8 @@ class QuickMeaningApp:
             if not self.config.model_path.is_file():
                 return "Model missing. Locate the file or choose another model."
             return "The AI engine is missing. Open setup to restore it."
+        if self.setup_active:
+            return "Local AI is being set up. Try again when it’s ready."
         if language != "en":
             return "Enable local AI for other explanation languages. The offline dictionary is English only."
         message = "No dictionary entry found."
@@ -434,10 +465,13 @@ class QuickMeaningApp:
     def _request_ai_setup(
         self, *, enable_gpu: GPU | None = None, add_model: bool = False, locate: Path | None = None,
     ) -> None:
+        if self.setup_active:
+            self.popup.post_callback(lambda: show_progress(self))
+            return
         with self._shutdown_lock:
             if self._is_shutting_down or self._model_switch_status is not None:
                 return
-            self._model_switch_status = "Setting up AI…"
+            self._model_switch_status = "Choosing model…"
         self._refresh_tray()
         self.popup.post_setup_ai(lambda: self._open_ai_setup(enable_gpu, add_model, locate))
 
@@ -445,26 +479,86 @@ class QuickMeaningApp:
         from .first_run import run_first_setup
 
         try:
-            self._dismiss_capture()
-            self.server.unload("AI setup")
-            # Advanced settings may have saved a choice pending restart.
             initial = load_config(prepare_environment=False).cache_enabled
-            run_first_setup(
+            choice = run_first_setup(
                 replace(self.config, cache_enabled=initial), parent=self.popup.root,
-                apply_ai=lambda candidate: self._apply_ai(candidate, setup_cache=initial),
                 enable_gpu=enable_gpu, add_model=add_model, locate=locate, devices=self._gpus or None,
             )
         finally:
             self._model_switch_status = None
             self._refresh_tray()
+        if choice is not None:
+            # Leave the options window completely before starting the transfer.
+            self.popup.post_callback(lambda: self._start_setup(choice, initial, display=True))
 
-    def _apply_ai(self, candidate: AppConfig, *, setup_cache: bool | None = None) -> None:
-        """Commit only AI preferences, preserving tray edits made during setup."""
-        with self._model_lock, self._shutdown_lock:
+    def _start_setup(self, choice: Choice, initial_cache=None, *, display=False):
+        if initial_cache is None:
+            initial_cache = self.config.cache_enabled
+
+        def validate(job, candidate, devices):
+            # Leave the old model usable throughout download. Wait for its last token
+            # before freeing VRAM. The dictionary never takes this lock.
+            with self._generation_lock:
+                job.report("Checking the model on this PC…")
+                self.server.unload("Checking a new model")
+                probe_model(candidate, APP_ROOT, job.cancelled)
+                job.report("Activating local AI…")
+                self._apply_ai(candidate, setup_cache=initial_cache, job=job, devices=devices)
+
+        with self._shutdown_lock:
+            if self._is_shutting_down or self._model_switch_status:
+                return
+            self._model_switch_status = "Setting up AI…"
+            job = SetupJob(choice, self.config, validate, self._setup_finished)
+            self.setup_job = job
+            self.setup_active = True
+            job.thread.start()
+        self._refresh_tray()
+        self.popup.post_callback(self.popup.refresh_ai_actions)
+        if display:
+            show_progress(self)
+
+        def tick():
+            if self.setup_job is job and self.setup_active and not self._is_shutting_down:
+                if self.tray:
+                    self.tray.refresh()
+                window = self.popup.root.children.get("settings")
+                if window is not None and window.index == 1:
+                    window.refresh()
+                self.popup.root.after(500, tick)
+
+        self.popup.post_callback(tick)
+
+    def cancel_setup(self):
+        with self._shutdown_lock:
+            if self.setup_active:
+                self.setup_job.cancelled.set()
+
+    def _setup_finished(self, job):
+        with self._shutdown_lock:
+            if job is not self.setup_job:
+                return
+            self.setup_active = False
+            self._model_switch_status = None
             if self._is_shutting_down:
                 return
-            self._cancel_active_stream()
-            self.popup.post_close_streams(self._request_counter)
+        self._refresh_tray()
+        self.popup.post_callback(self.popup.refresh_ai_actions)
+        if self.tray and self.config.tray_notifications:
+            self.tray.notify(job.progress.message)
+
+    def _apply_ai(self, candidate: AppConfig, *, setup_cache: bool | None = None,
+                  job: SetupJob | None = None, devices=None) -> None:
+        """Commit only AI preferences, preserving tray edits made during setup."""
+        with self._model_lock, self._shutdown_lock:
+            if job is not None:
+                if self._is_shutting_down or self.setup_job is not job or job.cancelled.is_set():
+                    raise InterruptedError()
+            elif self._is_shutting_down:
+                return
+            else:
+                self._cancel_active_stream()
+                self.popup.post_close_streams(self._request_counter)
             self.server.unload("AI settings changed")
             changes = ai_preferences(candidate)
             if setup_cache is not None:
@@ -485,7 +579,10 @@ class QuickMeaningApp:
             self.config.gpu_device = candidate.gpu_device
             self.server.gpu_verified = False
             self._gpu_fallback_notice = None
-            if candidate.ai_enabled and (not self._gpus or (candidate.gpu_layers and self._selected_gpu() is None)):
+            if job is not None:
+                self._gpus = devices
+                self.setup_active = False
+            elif candidate.ai_enabled and (not self._gpus or (candidate.gpu_layers and self._selected_gpu() is None)):
                 self._gpus = detect_gpus()
         self.hotkey_listener.set_ask_hotkey(self._ask_shortcut())
         self._refresh_tray()
@@ -727,6 +824,9 @@ class QuickMeaningApp:
                 or self._instant_explain_enabled or not request.still_current()
             ):
                 return
+            if ask and self._ai_action():
+                self._request_ai_setup()
+                return
             self._launch_capture(request, x, y, automatic=True, ask=ask)
 
     def _on_hotkey_triggered(self, hwnd: int) -> None:
@@ -927,7 +1027,10 @@ class QuickMeaningApp:
                 self.popup.post_status(req_id, "Waiting for AI...")
             with self._generation_lock, self.server.use():
                 with self._model_lock:
-                    if cancel_event.is_set() or model_path != self.config.model_path:
+                    if cancel_event.is_set():
+                        return
+                    if model_path != self.config.model_path:
+                        self.popup.post_lookup_result(req_id, "Model changed. Please try again.", "TxtSense")
                         return
 
                     def start_server() -> None:
@@ -1065,11 +1168,17 @@ def main() -> int:
                 _launch_process([str(app_file)], app_file.parent)
             return 0
 
-    cfg_preview = load_config(prepare_environment=not IS_FROZEN)
+    try:
+        cfg_preview = load_config(prepare_environment=not IS_FROZEN)
+    except (OSError, TypeError, ValueError, AttributeError):
+        if not args.autostart:
+            ctypes.windll.user32.MessageBoxW(None, "Could not read settings. Check data/config.json "
+                                            "in your installation folder. Your files have been kept.", APP_NAME, 0x10)
+        return 1
     has_saved_settings = USER_CONFIG_FILE.is_file()
     # A missing external drive or engine should still allow dictionary lookups.
     needs_setup = IS_FROZEN and not has_saved_settings
-    if needs_setup and args.autostart:
+    if (needs_setup or cfg_preview.onboarding_pending) and args.autostart:
         return 0
 
     instance_lock = SingleInstanceLock(None if needs_setup else cfg_preview.pid_path)
@@ -1109,6 +1218,13 @@ def main() -> int:
             _launch_process([str(installed_executable(folder)), *sys.argv[1:]], folder)
         return 0
 
+    onboarding = None
+    if IS_FROZEN and cfg_preview.onboarding_pending:
+        from .first_run import first_choice
+        onboarding = first_choice(cfg_preview)
+        if onboarding is None:
+            return 0
+
     shutdown_signal = ShutdownSignal()
     shutdown_signal.create()
 
@@ -1136,7 +1252,7 @@ def main() -> int:
         _cleanup()
 
     signal.signal(signal.SIGINT, _sigint_handler)
-    app.start(test_term=args.test_term)
+    app.start(test_term=args.test_term, onboarding=onboarding)
     return 0
 
 

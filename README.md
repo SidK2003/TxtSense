@@ -48,26 +48,27 @@ Local AI uses additional guidance and checks streamed and cached answers for a s
 
 ### Microsoft Store (MSIX)
 
-Open TxtSense, accept the dictionary prompt, then click the tray icon and choose **Local AI → Set up AI** to add a model. Windows manages installation, updates and startup tasks. The Store edition keeps its settings, models, cache and Saved Terms in package LocalState. Resetting or uninstalling the package can remove all of them. External GGUF files stay in place. The standalone installer and Store edition have separate profiles and share a single-instance lock. Exit one from the tray before starting the other.
+Open TxtSense to go straight to the shared setup screen. Windows manages installation, updates and startup tasks. The Store edition keeps its settings, models, cache and Saved Terms in package LocalState. Resetting or uninstalling the package can remove all of them. External GGUF files stay in place. The standalone installer and Store edition have separate profiles and share a single-instance lock. Exit one from the tray before starting the other.
 
 ### Windows installer
 
 1. Click **Download for Windows** at the top of this page.
 2. Double-click the file. Keep the suggested installation folder or click **Browse** to choose where setup should create a `TxtSense` subfolder.
-3. Choose how explanations open, whether to start at sign-in, and whether to create a desktop shortcut. Click **Next**.
-4. Choose how to set up AI. **AI processing** defaults to Vulkan on a compatible dedicated GPU. With integrated graphics only or no compatible GPU, it defaults to CPU. You can still select integrated Vulkan manually. You can choose CUDA on supported NVIDIA GPUs. If CUDA needs an additional download, setup shows the terms and asks before downloading about 770 MB. You can choose the offered Vulkan or CPU alternative. TxtSense verifies CUDA downloads and checks preset downloads against the expected SHA-256, including existing files reused by the downloader. For a custom GGUF, choose the local file option. Downloads stay in your installation folder.
+3. Optionally enable startup at sign-in or create a desktop shortcut. Choose **Install & continue**. The installed app opens setup. Closing before making a choice leaves setup available on the next manual launch.
 
-   - **Download a recommended model** offers Qwen3.5 4B (2.74 GB), 2B (1.28 GB), or 9B Q6_K (7.46 GB, requires more resources).
-   - **Use an existing GGUF model** lets you browse for a chat or instruction-tuned model. TxtSense reads the file in place and checks that it generates text. Quality varies by model.
-   - **Continue without AI** installs the offline dictionary. Choose **Settings → Local AI → Set up AI** or **Set up AI** in a lookup popup whenever you're ready.
+### First use in either Windows edition
 
-5. When setup confirms the installation is complete, click **Launch TxtSense**. Look for the gold magnifying glass in the Windows system tray and select some text to try it.
+Select text to see **Explain** and **Ask**. Change selection behavior later from the tray. Startup, Instant Explain and AI caching start off. Existing users keep their choices and skip first use.
 
-Setup restores its window when the installation succeeds or fails. If Windows keeps another app in front, the setup button flashes in the taskbar.
+- **Download & continue** starts the recommended Qwen3.5 4B download (2.74 GB from Hugging Face). Use the English dictionary straight away, including during model checks. Try **Explain “curiosity”** or select a word in another app.
+- **Continue without AI** works offline. Add AI later from **Settings → Local AI → Set up AI**. Ask shows a setup or progress action until a working model is available.
+- **Customize AI setup** lets you select 2B (1.28 GB), 9B Q6_K (7.46 GB), an existing GGUF file, a processing device and optional caching. Local GGUF files stay in place. Presets use pinned SHA-256 checks, including when reused. Processing defaults to a dedicated Vulkan GPU when compatible and CPU otherwise. Integrated Vulkan and CUDA are manual choices. CUDA setup asks separately before downloading about 770 MB and offers Vulkan or CPU instead.
+
+Close the completion window to keep reading. **Settings → Local AI → View progress** lets you check or cancel setup. The tray app activates AI after a successful local generation test. Quitting TxtSense stops setup. Retry from Settings to restart a partial download or verify a completed file. Errors leave the dictionary available. The installer uses `onboarding_pending` in `data/config.json` to distinguish a newly installed EXE awaiting a choice from an existing profile.
 
 The executable supports 64-bit Windows 10 and 11 and bundles the Python runtime it needs. The suggested installation folder is `%LOCALAPPDATA%\TxtSense`. After setup, launch `TxtSense.exe` from the installation folder or use the desktop shortcut if you created one. Explanations work offline.
 
-If setup reports a missing Windows library, use the link in the setup window to install Microsoft Visual C++ Redistributable (x64), then retry.
+If setup reports a missing Windows library, install the Microsoft Visual C++ Redistributable (x64), then retry.
 
 <a id="updating-qmf"></a>
 
@@ -113,7 +114,7 @@ For a second language, try asking **Follow Up** to “Explain that in Spanish.�
 
 ### Selection and shortcuts
 
-- With **Show selection buttons**, highlight text and choose **Explain** for a meaning or **Ask** for a question or task. Dictionary-only mode shows just **Explain**.
+- With **Show selection buttons**, highlight text and choose **Explain** for a meaning or **Ask** for a question or task. When AI is unavailable, Ask offers setup or progress without sending the selection.
 - In **Explain automatically**, selecting text opens the popup automatically. Selections longer than 400 characters are skipped to avoid accidental lookups.
 - Choose **Use keyboard shortcuts only** to turn off both mouse triggers. In any mode, press `Ctrl+Shift+Space` to explain or `Ctrl+Alt+Space` to ask with local AI.
 - Press **`Ctrl+Space`** to switch between **Show selection buttons** and **Use keyboard shortcuts only**. If automatic explanations are on, the first press switches to keyboard only. The next press restores the buttons. To turn automatic explanations back on, use the tray menu.
@@ -142,7 +143,7 @@ After you send the first question, the input stays focused. You can draft your n
 
 ### Tray controls
 
-[What’s new in TxtSense 1.8.9](CHANGELOG.md#v189)
+[What’s new in TxtSense 1.9.0](CHANGELOG.md#v190)
 
 - Click the magnifying glass to open Settings. Click again to bring the same window forward. Hover to see the selection mode and AI status.
 - Right-click for **Open settings**, **Saved terms**, **Selection mode** or **Exit TxtSense**. Closing Settings with × or Escape leaves TxtSense running.

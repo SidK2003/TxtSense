@@ -581,19 +581,16 @@ class MeaningPopupManager:
 
     def _open_ai_setup(self, open_setup: Callable[[], None]) -> None:
         self.setup_open = True
-        self._finish_exit()
-        for card in self._cards():
-            if card._is_streaming:
-                card.close_popup(animate=False)
-            else:
-                card._finish_entrance()
-                card._popup.withdraw()
         try:
             open_setup()
         finally:
             self.setup_open = False
-            for card in self._cards():
-                card._popup.deiconify()
+
+    def refresh_ai_actions(self):
+        """Change available commands without replaying any previous request."""
+        self._hide_float_button()
+        for card in self._cards():
+            if not card._is_streaming:
                 card._set_streaming(False)
 
     def post_show_float_button(self, request: SelectionRequest, x: int, y: int) -> None:
@@ -795,13 +792,11 @@ class MeaningPopupManager:
         self._float_pos = (x, y)
         self._float_label.config(bg=BG_CARD, fg=TEXT_PRIMARY)
 
-        if self._ai_action():
-            self._float_ask.pack_forget()
-            self._float_divider.pack_forget()
-        else:
-            self._float_divider.pack(side="left", fill="y", pady=5)
-            self._float_ask.config(bg=BG_CARD, fg=TEXT_PRIMARY)
-            self._float_ask.pack(side="left")
+        action = self._ai_action()
+        self._float_divider.pack(side="left", fill="y", pady=5)
+        label = "Ask" if not action else ("Ask · Setting up…" if action == "View progress" else "Ask · Set up AI")
+        self._float_ask.config(text=label, bg=BG_CARD, fg=TEXT_MUTED if action else TEXT_PRIMARY)
+        self._float_ask.pack(side="left")
         self._float_win.update_idletasks()
         w = max(72, self._float_win.winfo_reqwidth())
         h = max(28, self._float_win.winfo_reqheight())

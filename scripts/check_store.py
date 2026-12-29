@@ -325,13 +325,15 @@ def run_checks(report: Path, model: str | None) -> None:
         wait_until(lambda: app._auto_float_enabled)
         app._on_selection_candidate(150, 150, edit)
         wait_until(lambda: popup._float_request and popup._float_label.winfo_ismapped())
-        assert not popup._float_ask.winfo_ismapped()
+        assert popup._float_ask.winfo_ismapped() and "Set up AI" in popup._float_ask["text"]
         popup._float_label.event_generate("<Button-1>")
         wait_until(answered)
         assert popup._active._setup_btn.winfo_manager()
         log("Mode toggle and Explain button -> second dictionary popup OK")
         main.update_user_config = original_update
         popup._active.close_popup(animate=False)
+        if config.APP_ROOT.parent.name.startswith(("TxtSense.LocalCheck_", "TxtSense.LocalTray_")):
+            check_background(app, wait_until, lambda: send(listener.HOTKEY_ID), answered, log)
         if model:
             check_inference(app, Path(model), log, wait_until)
         if config.APP_ROOT.parent.name.startswith(("TxtSense.LocalCheck_", "TxtSense.LocalTray_")):
@@ -370,12 +372,60 @@ def run_checks(report: Path, model: str | None) -> None:
         popup.root.destroy()
 
 
+def check_background(app, wait_until, explain, answered, log):
+    """Hold a synthetic transfer. Exercise real tray job, capture and WordNet paths."""
+    from threading import Event
+    from src import ai_setup, setup_ui, setup_job
+    from src.settings_ui import show_settings
+    popup = app.popup
+    download = ai_setup.download_model
+    resume = Event()
+
+    def hold(preset, *, progress, **kwargs):
+        progress(setup_job.MODEL_PRESETS[preset]["filename"], 25, 100)
+        resume.wait(30)
+        progress("Cancelled")
+        raise AssertionError("Unexpected transfer")
+
+    try:
+        ai_setup.download_model = hold
+        app._start_setup(setup_job.Choice(setup_job.RECOMMENDED_MODEL))
+        job = app.setup_job
+        wait_until(lambda: job.progress.fraction == 25, timeout=25)
+        setup_ui.show_progress(app, welcome=True)
+        wait_until(lambda: app.setup_view.winfo_ismapped())
+        explain()
+        wait_until(answered)
+        popup._active.close_popup(animate=False)
+        app.setup_view.destroy()
+        assert not job.cancelled.is_set()
+        show_settings(app)
+        settings = popup.root.children["settings"]
+        settings.select(1)
+        assert "25%" in settings.status["text"]
+        settings.toggle.invoke()
+        wait_until(lambda: app.setup_view.winfo_exists())
+        assert app.setup_job is job
+        settings.destroy()
+        explain()
+        wait_until(answered)
+        popup._active.close_popup(animate=False)
+        app.setup_view.destroy()
+    finally:
+        app.cancel_setup()
+        resume.set()
+        ai_setup.download_model = download
+    wait_until(lambda: not app.setup_active)
+    assert job.progress.phase == "cancelled" and not app.config.ai_enabled
+    log("Dictionary during held download, close, reattach, second lookup and cancellation OK")
+
+
 def check_inference(app, model, log, wait_until):
     """Opt-in live generation with a caller-selected file and synthetic text."""
     import http.client
     from threading import Event
     from src import config
-    from src.ai_setup import prepare_ai
+    from src.setup_job import Choice
     from src.gpu_check import detect_gpus, engine_backend
     from src.settings_ui import show_settings
 
@@ -394,10 +444,10 @@ def check_inference(app, model, log, wait_until):
                 log("Skipping optional CUDA (not installed)")
                 continue
         log(f"Testing {label}")
-        candidate = prepare_ai(app.config, config.APP_ROOT, "local", model, device,
-                               lambda *args: None, Event(), manually_added=True)
-        candidate.cache_enabled = True
-        app._apply_ai(candidate, setup_cache=app.config.cache_enabled)
+        app._start_setup(Choice("local", model, automatic=False, gpu=device, cache=True, manual=True))
+        wait_until(lambda: not app.setup_active, timeout=100)
+        assert app.setup_job.progress.phase == "ready", app.setup_job.progress.message
+        candidate = app.config
         restored = config.load_config(prepare_environment=False)
         assert restored.cache_enabled and restored.ai_enabled and restored.model_path == model and model in restored.manual_models
         assert restored.server_exe == candidate.server_exe
