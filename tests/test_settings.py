@@ -376,6 +376,9 @@ def exercise_settings():
                 for name, action in (("report", report), ("about", about), ("licenses", licenses)):
                     button(win, name).invoke()
                     action.assert_called_once_with(root)
+                with patch.object(ui.webbrowser, "open") as policy:
+                    button(win, "privacy").invoke()
+                    policy.assert_called_once_with("https://sidk2003.github.io/TxtSense/privacy.html")
                 if ui.is_msix:
                     assert not any(w.winfo_name() == "updates" for w in widgets(win))
                     app._check_updates.assert_not_called()

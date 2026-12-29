@@ -74,7 +74,7 @@ def _state(task):
     return State(state.value)
 
 
-def _access(toggle):
+def _access(toggle, desired=None):
     with ExitStack() as stack:
         _runtime.RoInitialize(1)  # RO_INIT_MULTITHREADED
         stack.callback(_uninitialize)
@@ -87,7 +87,7 @@ def _access(toggle):
         _wait(stack, op, task)
         _own(stack, task)
         current = _state(task)
-        if not toggle:
+        if not toggle or (desired is not None and _enabled(current) == desired):
             return current
         if current == State.DISABLED:
             request = _ptr()
@@ -107,9 +107,19 @@ def state(*, toggle=False):
     return _worker.submit(_access, toggle).result()
 
 
+def _enabled(current):
+    return current in (State.ENABLED, State.POLICY_ENABLED)
+
+
+def set_enabled(desired: bool) -> bool:
+    """Apply a confirmed setup choice once, without toggling an existing match."""
+    current = _worker.submit(_access, True, desired).result()
+    return _enabled(current) == desired
+
+
 def enabled():
     try:
-        return state() in (State.ENABLED, State.POLICY_ENABLED)
+        return _enabled(state())
     except (OSError, ValueError):
         return False
 

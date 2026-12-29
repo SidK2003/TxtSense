@@ -46,6 +46,8 @@ def show_about(root):
              "to explain selected text and answer questions.", justify="left",
              wraplength=win.winfo_pixels("3.7i"), bg=bg, fg=fg, font=BODY_FONT).pack(anchor="w", pady=(16, 8))
     tk.Label(win, text="© 2026 Siddharth Khodke", bg=bg, fg=muted, font=HINT_FONT).pack(anchor="w")
+    tk.Label(win, text="Tray menu by pystray 0.19.5 (LGPL v3 or later). See Third-party licenses for source instructions.",
+             justify="left", wraplength=win.winfo_pixels("3.7i"), bg=bg, fg=muted, font=HINT_FONT).pack(anchor="w", pady=(8, 0))
     actions = tk.Frame(win, bg=bg)
     actions.pack(fill="x", pady=(18, 0))
     store_dialog.action(actions, "licenses", "Third-party licenses",

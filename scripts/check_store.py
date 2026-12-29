@@ -102,6 +102,10 @@ def check_tray(app, log, wait_until):
                 assert store_startup.state() == expected and window.autostart.get() == enabled
 
             check_startup(False)
+            for desired in (False, True, True, False):
+                assert store_startup.set_enabled(desired)
+                assert store_startup.enabled() == desired
+            log("Setup startup choice is idempotent and reversible OK")
             original_notify = controller.notify
             controller.notify = lambda *_: None
             try:

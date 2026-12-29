@@ -291,8 +291,7 @@ if __name__ == "__main__":
         folder = Path(tmp)
         if "msix" in sys.argv:
             distribution.store_root = folder
-        from src import first_run, setup_ui, setup_job, config, dictionary
-        dictionary.DICTIONARY_PATH = fixture_dictionary(folder)
+        from src import first_run, setup_ui, setup_job, config, store_startup
         settings = folder / "data/config.json"
         scale = 100
         present = setup_ui.Surface.present
@@ -305,13 +304,27 @@ if __name__ == "__main__":
             assert primary.winfo_ismapped()
             assert primary.winfo_width() >= primary.winfo_reqwidth()
             assert win.winfo_height() < win.winfo_screenheight(), (scale, win.geometry())
-            if mode == "install":
+            checks = [w for w in children(win) if isinstance(w, ttk.Checkbutton) and
+                      w["text"] == "Start TxtSense when I sign in" and w.winfo_ismapped()]
+            assert len(checks) == int(mode.startswith("install") or config.is_msix)
+            if checks:
+                assert checks[0].instate(["selected"])
+                if mode in ("install-off", "skip"):
+                    checks[0].invoke()
+                    assert checks[0].instate(["!selected"])
+            if mode.startswith("install"):
                 assert primary["text"] == "Install & continue"
                 win.after(20, primary.invoke)
             else:
                 assert primary["text"] == "Download & continue"
                 assert button(win, "Continue without AI").winfo_ismapped()
                 assert not any(w.winfo_ismapped() for w in children(win) if isinstance(w, ttk.Combobox))
+                customize = button(win, "Customize AI setup…")
+                assert customize.winfo_ismapped() and customize["style"] != "Link.TButton"
+                for w in children(win):
+                    if isinstance(w, (ttk.Button, ttk.Label)):
+                        assert all(text not in str(w["text"]) for text in
+                                   ("Privacy", "Third-party licenses", "pystray", "watches for selections"))
                 if mode == "custom":
                     button(win, "Customize AI setup…").invoke()
                     win.update()
@@ -332,18 +345,25 @@ if __name__ == "__main__":
               patch.object(first_run, "MODELS_DIR", folder / "models"),
               patch.object(first_run, "update_user_config",
                            side_effect=lambda changes: config.update_user_config(changes, config_file=settings)),
+              patch.object(store_startup, "set_enabled", return_value=True) as store_choice,
               patch.object(first_run, "detect_gpus", return_value=[]) as detect):
             if not config.is_msix:
-                mode = "install"
                 with (patch.object(first_run, "APP_ROOT", folder), patch.object(first_run, "remember_install_folder"),
                       patch.object(first_run, "set_autostart") as startup):
-                    assert first_run.install(config.AppConfig()) == folder
-                    startup.assert_called_once_with(False, executable=folder / "TxtSense.exe")
-                    assert '"onboarding_pending": true' in settings.read_text()
-                    settings.unlink()
+                    for mode in ("install", "install-off"):
+                        assert first_run.install(config.AppConfig()) == folder
+                        startup.assert_called_once_with(mode == "install", executable=folder / "TxtSense.exe")
+                        startup.reset_mock()
+                        assert '"onboarding_pending": true' in settings.read_text()
+                        settings.unlink()
             for mode in ("close", "skip", "download", "custom"):
                 for scale in (100, 125, 150, 200):
                     result = first_run.run_first_setup(config.AppConfig(ai_enabled=False))
+                    if config.is_msix and mode != "close":
+                        store_choice.assert_called_once_with(mode != "skip")
+                        store_choice.reset_mock()
+                    else:
+                        store_choice.assert_not_called()
                     if mode == "close":
                         assert result is None and not settings.exists()
                     else:
@@ -364,13 +384,23 @@ if __name__ == "__main__":
         app.setup_job.progress = setup_job.Progress("working", "Downloading Qwen3.5 4B", 685000000, 2740000000)
         setup_ui.show_progress(app, welcome=True)
         root.update()
-        button(app.setup_view, "Explain “curiosity”").invoke()
-        root.update()
-        assert any(isinstance(w, ttk.Label) and "(noun)" in w["text"] for w in children(app.setup_view))
+        assert not any(isinstance(w, tk.Text) for w in children(app.setup_view))
+        assert not any(isinstance(w, ttk.Button) and w["text"].startswith("Explain") for w in children(app.setup_view))
+        assert button(app.setup_view, "Cancel setup").winfo_ismapped()
+        assert any(isinstance(w, ttk.Progressbar) and w["value"] == 25 for w in children(app.setup_view))
         button(app.setup_view, "Start using TxtSense").invoke()
         app.cancel_setup.assert_not_called()
         setup_ui.show_progress(app)
         root.update()
         button(app.setup_view, "Cancel setup").invoke()
         app.cancel_setup.assert_called_once()
+        app.setup_view.destroy()
+        app.setup_job = None
+        app.setup_active = False
+        setup_ui.show_progress(app, welcome=True)
+        root.update()
+        assert not any(isinstance(w, (tk.Text, ttk.Progressbar)) and w.winfo_ismapped()
+                       for w in children(app.setup_view))
+        assert [w["text"] for w in children(app.setup_view)
+                if isinstance(w, ttk.Button) and w.winfo_ismapped()] == ["Start using TxtSense"]
         root.destroy()

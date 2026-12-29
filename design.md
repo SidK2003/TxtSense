@@ -127,9 +127,10 @@ serif text belongs to the example document.
   glyphs, line height and clipping with non-Latin scripts.
 - [First use](src/setup_ui.py) keeps the setup actions below a scrollable body.
   Pair the gold magnifier with a two-tone wordmark, a compact title and a raised
-  model panel. Keep the primary action on the right. Use the same surface for
-  progress and the interactive dictionary example. Keep the example local to
-  its own text field and avoid taking focus on background updates.
+  model panel. Put the secondary **Customize AI setup** button inside the panel
+  and the primary action on the right of the footer. Show the startup choice
+  once, during installation for EXE or first use for MSIX. Keep completion
+  focused on the next action and progress. Avoid taking focus on background updates.
 - [Setup](src/first_run.py) uses dark ttk controls with labeled groups,
   checkboxes, radio buttons and progress feedback. The AI processing dropdown
   uses `BG_HEADER` and `TEXT_PRIMARY` for its field and list, with a visible

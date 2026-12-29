@@ -48,23 +48,23 @@ Local AI uses additional guidance and checks streamed and cached answers for a s
 
 ### Microsoft Store (MSIX)
 
-Open TxtSense to go straight to the shared setup screen. Windows manages installation, updates and startup tasks. The Store edition keeps its settings, models, cache and Saved Terms in package LocalState. Resetting or uninstalling the package can remove all of them. External GGUF files stay in place. The standalone installer and Store edition have separate profiles and share a single-instance lock. Exit one from the tray before starting the other.
+Open TxtSense to go straight to the shared setup screen. **Start TxtSense when I sign in** is checked by default. Windows applies your choice when you continue, subject to your Windows startup settings and policy. Windows manages installation, updates and startup tasks. The Store edition keeps its settings, models, cache and Saved Terms in package LocalState. Resetting or uninstalling the package can remove all of them. External GGUF files stay in place. The standalone installer and Store edition have separate profiles and share a single-instance lock. Exit one from the tray before starting the other.
 
 ### Windows installer
 
 1. Click **Download for Windows** at the top of this page.
 2. Double-click the file. Keep the suggested installation folder or click **Browse** to choose where setup should create a `TxtSense` subfolder.
-3. Optionally enable startup at sign-in or create a desktop shortcut. Choose **Install & continue**. The installed app opens setup. Closing before making a choice leaves setup available on the next manual launch.
+3. Leave **Start TxtSense when I sign in** checked or clear it. A desktop shortcut is optional. Choose **Install & continue**. The installed app opens setup. Closing before making a choice leaves setup available on the next manual launch.
 
 ### First use in either Windows edition
 
-Select text to see **Explain** and **Ask**. Change selection behavior later from the tray. Startup, Instant Explain and AI caching start off. Existing users keep their choices and skip first use.
+Select text to see **Explain** and **Ask**. Change selection behavior later from the tray. Change startup under **Settings → General**. Instant Explain and AI caching start off. Existing users keep their choices and skip first use.
 
-- **Download & continue** starts the recommended Qwen3.5 4B download (2.74 GB from Hugging Face). Use the English dictionary straight away, including during model checks. Try **Explain “curiosity”** or select a word in another app.
+- **Download & continue** starts the recommended Qwen3.5 4B download (2.74 GB from Hugging Face). Use the English dictionary straight away, including during model checks. Select a word in another app and choose **Explain**.
 - **Continue without AI** works offline. Add AI later from **Settings → Local AI → Set up AI**. Ask shows a setup or progress action until a working model is available.
 - **Customize AI setup** lets you select 2B (1.28 GB), 9B Q6_K (7.46 GB), an existing GGUF file, a processing device and optional caching. Local GGUF files stay in place. Presets use pinned SHA-256 checks, including when reused. Processing defaults to a dedicated Vulkan GPU when compatible and CPU otherwise. Integrated Vulkan and CUDA are manual choices. CUDA setup asks separately before downloading about 770 MB and offers Vulkan or CPU instead.
 
-Close the completion window to keep reading. **Settings → Local AI → View progress** lets you check or cancel setup. The tray app activates AI after a successful local generation test. Quitting TxtSense stops setup. Retry from Settings to restart a partial download or verify a completed file. Errors leave the dictionary available. The installer uses `onboarding_pending` in `data/config.json` to distinguish a newly installed EXE awaiting a choice from an existing profile.
+Choose **Start using TxtSense** to close the window. Find the [privacy policy](https://sidk2003.github.io/TxtSense/privacy.html) and third-party licenses in **Settings → About**. **Settings → Local AI → View progress** lets you check or cancel setup. The tray app activates AI after a successful local generation test. Quitting TxtSense stops setup. Retry from Settings to restart a partial download or verify a completed file. Errors leave the dictionary available. The installer uses `onboarding_pending` in `data/config.json` to distinguish a newly installed EXE awaiting a choice from an existing profile.
 
 The executable supports 64-bit Windows 10 and 11 and bundles the Python runtime it needs. The suggested installation folder is `%LOCALAPPDATA%\TxtSense`. After setup, launch `TxtSense.exe` from the installation folder or use the desktop shortcut if you created one. Explanations work offline.
 

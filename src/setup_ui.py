@@ -5,9 +5,8 @@ from PIL import ImageTk
 
 from . import __version__
 from .app_icon import load_app_icon, set_window_icon
-from .dictionary import lookup_definition
-from .ui_style import (BG_CARD, BG_HEADER, BG_BUTTON_HOVER, BODY_FONT, BORDER_COLOR, BRASS,
-                       FOCUS_RING, HINT_FONT, SEMIBOLD, TEXT_MUTED, style_dark_setup)
+from .ui_style import (BG_CARD, BG_HEADER, BODY_FONT, BORDER_COLOR, BRASS,
+                       HINT_FONT, SEMIBOLD, TEXT_MUTED, style_dark_setup)
 from .windows_theme import darken_window_frame, high_contrast_enabled
 
 
@@ -31,9 +30,6 @@ class Surface:
             style.configure("ModelPanel.TFrame", background=BG_HEADER)
             style.configure("PanelTitle.TLabel", foreground=BRASS, background=BG_HEADER)
             style.configure("PanelHint.TLabel", foreground=TEXT_MUTED, background=BG_HEADER)
-            style.configure("Link.TButton", foreground=BRASS, background=BG_CARD, bordercolor=BG_CARD,
-                            padding=(4, 3), font=HINT_FONT, width=0)
-            style.map("Link.TButton", background=[("active", BG_BUTTON_HOVER)], bordercolor=[("focus", FOCUS_RING)])
             style.configure("Setup.TSeparator", background=BORDER_COLOR)
             win.bind("<Map>", lambda e: darken_window_frame(int(win.wm_frame(), 0))
                      if e.widget is win else None)
@@ -132,39 +128,12 @@ def show_progress(app, *, welcome=False):
     app.setup_view = win = view.window
     if welcome:
         view.line("Your dictionary is ready", "SetupTitle.TLabel")
-        view.line("Select a word below, then choose Explain.", "SetupHint.TLabel")
-        sample = tk.Text(view.body, height=2, width=1, font=BODY_FONT, wrap="word",
-                         exportselection=False, relief="flat", padx=10, pady=8)
-        if not view.contrast:
-            from .ui_style import TEXT_PRIMARY, BG_SELECTION
-            sample.configure(bg=BG_HEADER, fg=TEXT_PRIMARY, selectbackground=BG_SELECTION,
-                             inactiveselectbackground=BG_SELECTION, selectforeground=TEXT_PRIMARY)
-        sample.insert("1.0", "Curiosity is the beginning of discovery.")
-        sample.tag_add("sel", "1.0", "1.9")
-        sample.configure(state="disabled")
-        sample.grid(sticky="ew")
-        selected = "curiosity"
-
-        def pick(event):
-            nonlocal selected
-            if sample.tag_ranges("sel"):
-                selected = sample.get("sel.first", "sel.last").strip() or "curiosity"
-                explain.configure(text=f"Explain “{selected[:24]}”")
-
-        def define():
-            definition = lookup_definition(selected)
-            result.configure(text=definition.split("\n\n")[0] if definition else "No dictionary entry found.")
-
-        sample.bind("<ButtonRelease-1>", pick)
-        explain = ttk.Button(view.body, text="Explain “curiosity”", command=define)
-        explain.grid(sticky="w", pady=6)
-        result = view.line("", "Gold.TLabel")
-        keys = view.line("", "SetupHint.TLabel", 10)
-    view.line("Local AI", "Gold.TLabel")
-    status = view.line("")
+        view.line("Select a word in another app and choose Explain.", gap=8)
+        keys = view.line("", "SetupHint.TLabel", 16)
+    status = view.line("", "Gold.TLabel", gap=10)
     bar = ttk.Progressbar(view.body, maximum=100)
     bar.grid(sticky="ew", pady=(0, 6))
-    details = view.line("", "SetupHint.TLabel")
+    details = view.line("", "SetupHint.TLabel", gap=10)
     controls = ttk.Frame(view.body)
     controls.grid(sticky="w")
 
@@ -182,9 +151,10 @@ def show_progress(app, *, welcome=False):
 
     action = ttk.Button(controls)
     action.pack(side="left")
-    ttk.Button(controls, text="Local AI settings", command=settings).pack(side="left", padx=6)
-    if welcome:
-        view.line("Click the gold magnifying glass in the system tray to open Settings.", "SetupHint.TLabel", 0).grid(
+    if not welcome:
+        ttk.Button(controls, text="Local AI settings", command=settings).pack(side="left", padx=6)
+    else:
+        view.line("Open Settings from the gold magnifying glass in the system tray.", "SetupHint.TLabel", 0).grid(
             pady=(12, 0))
     primary = ttk.Button(view.footer, text="Start using TxtSense" if welcome else "Close",
                          command=win.destroy, style="SetupPrimary.TButton")
@@ -201,16 +171,15 @@ def show_progress(app, *, welcome=False):
             previous = current
             if welcome:
                 cfg = app.config
-                shortcuts = [f"Explain  {cfg.hotkey}", f"Ask  {cfg.ask_hotkey}"]
-                if cfg.selection_toggle_hotkey:
-                    shortcuts.append(f"Switch mode  {cfg.selection_toggle_hotkey}")
-                text = "     ·     ".join(shortcuts)
-                if not cfg.ai_enabled:
-                    text += "\nAsk becomes available with local AI."
+                text = f"Explain  {cfg.hotkey}"
+                if cfg.ai_enabled:
+                    text += f"     ·     Ask  {cfg.ask_hotkey}"
+                elif cfg.selection_toggle_hotkey:
+                    text += f"     ·     Switch mode  {cfg.selection_toggle_hotkey}"
                 if current[1]:
                     text += "\nUnavailable: " + ", ".join(current[1])
                 keys.configure(text=text)
-            text = state.message if state else "Set up AI later in Settings → Local AI."
+            text = state.message if state else "You can add AI later in Settings → Local AI."
             if not app.config.ai_enabled and state and state.phase == "ready":
                 text = "Local AI is off."
             status.configure(text=text)
@@ -219,15 +188,21 @@ def show_progress(app, *, welcome=False):
                 bar.configure(value=state.fraction)
             else:
                 bar.grid_remove()
+            retryable = state and state.phase in ("failed", "cancelled")
+            if not welcome or app.setup_active or retryable:
+                controls.grid()
+            else:
+                controls.grid_remove()
             if app.setup_active:
+                details.grid()
                 details.configure(text=(state.detail + "\n" if state.detail else "") +
                                   "You can close this window. Setup continues while TxtSense runs.")
                 action.configure(text="Cancelling…" if stopping else "Cancel setup",
                                  state="disabled" if stopping else "normal", command=app.cancel_setup)
             else:
                 action.configure(state="normal")
-                details.configure(text="Your dictionary stays available offline." if state else "")
-                if state and state.phase in ("failed", "cancelled"):
+                details.grid_remove()
+                if retryable:
                     action.configure(text="Try again", command=retry)
                 else:
                     action.configure(text="Customize AI" if state else "Set up AI", command=open_options)

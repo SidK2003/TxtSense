@@ -7,7 +7,6 @@ from pathlib import Path
 import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-import webbrowser
 
 from scripts.download_llm import MODEL_PRESETS, QWEN_9B
 from .branding import APP_NAME
@@ -28,6 +27,9 @@ from .setup_job import Choice, RECOMMENDED_MODEL
 from .setup_ui import Surface
 from .ui_style import BODY_FONT, HINT_FONT, SEMIBOLD
 from .windows_theme import high_contrast_enabled
+
+
+STARTUP_LABEL = "Start TxtSense when I sign in"
 
 
 def retained_preferences(root: Path) -> dict:
@@ -166,9 +168,9 @@ def install(config: AppConfig) -> Path | None:
 
     install_folder.trace_add("write", show_restore_options)
     show_restore_options()
-    startup = tk.BooleanVar(window, False)
+    startup = tk.BooleanVar(window, True)
     desktop = tk.BooleanVar(window, False)
-    ttk.Checkbutton(installation, text="Start TxtSense when I sign in", variable=startup).grid(sticky="w")
+    ttk.Checkbutton(installation, text=STARTUP_LABEL, variable=startup).grid(sticky="w")
     ttk.Checkbutton(installation, text="Create a desktop shortcut", variable=desktop).grid(sticky="w")
     result = None
 
@@ -247,22 +249,20 @@ def run_first_setup(
     """Collect consent only. The tray process owns all AI work after this closes."""
     if choose_folder:
         return install(config)
-    from .about_ui import show_licenses
 
     first = parent is None
     view = Surface(parent, "Set up TxtSense" if first else "Set up AI", contrast=high_contrast_enabled())
     window, content, text_wrap = view.window, view.body, view.wrap
     if first:
         view.line("Understand what you read,\nright where you read it.", "SetupTitle.TLabel")
-        view.line("Select a word for an offline English definition. Add local AI to explain passages, "
-                  "translate and ask questions.")
+        view.line("Look up English words offline.\nAdd local AI to explain passages, translate and ask questions.", gap=12)
     else:
         view.line("Set up local AI", "SetupTitle.TLabel")
-    panel = ttk.Frame(content, style="ModelPanel.TFrame", padding=(12, 10))
-    panel.grid(sticky="ew", pady=(6, 4))
-    summary = ttk.Label(panel, style="PanelTitle.TLabel", font=(SEMIBOLD, 12), wraplength=text_wrap - 24)
+    panel = ttk.Frame(content, style="ModelPanel.TFrame", padding=(14, 12))
+    panel.grid(sticky="ew", pady=(4, 4))
+    summary = ttk.Label(panel, style="PanelTitle.TLabel", font=(SEMIBOLD, 12), wraplength=text_wrap - 28)
     summary.pack(anchor="w")
-    hint = ttk.Label(panel, style="PanelHint.TLabel", font=HINT_FONT, wraplength=text_wrap - 24)
+    hint = ttk.Label(panel, style="PanelHint.TLabel", font=HINT_FONT, wraplength=text_wrap - 28)
     hint.pack(anchor="w", pady=(3, 0))
     advanced = ttk.Frame(content)
     advanced.columnconfigure(0, weight=1)
@@ -280,9 +280,9 @@ def run_first_setup(
         customize_button.configure(text="Hide options" if expanded else "Customize AI setup…")
         change()
 
-    customize_button = ttk.Button(content, text="Customize AI setup…", style="Link.TButton", command=customize)
     if first:
-        customize_button.grid(sticky="w", pady=(2, 8))
+        customize_button = ttk.Button(panel, text="Customize AI setup…", command=customize)
+        customize_button.pack(anchor="w", pady=(12, 0))
     advanced.grid(sticky="ew")
     ai_page = advanced
     models = ttk.LabelFrame(ai_page, text="Set up AI", padding=(12, 8))
@@ -342,9 +342,8 @@ def run_first_setup(
         elif reuse:
             note = "Model found. TxtSense will verify it on this PC."
         else:
-            note = "Download from Hugging Face\nYou can use the dictionary while the model downloads."
-        device = backend_choice.get() if initialized else "Automatic processing"
-        hint.configure(text=f"{device} · {note}")
+            note = "The dictionary works during the download from Hugging Face."
+        hint.configure(text=f"{backend_choice.get()}\n{note}" if initialized and not expanded else note)
         if first:
             primary.configure(text="Use model & continue" if local_mode or reuse else "Download & continue")
         for name, frame in panels.items():
@@ -430,17 +429,12 @@ def run_first_setup(
         style="SetupHint.TLabel", wraplength=text_wrap,
     ).grid(sticky="w")
 
-    if first:
-        view.line("TxtSense watches for selections and shortcuts. If it needs Ctrl+C, it tries to restore "
-                  "your clipboard. Restoration can fail. AI answers can be inaccurate.", "SetupHint.TLabel")
-        view.line("Tray menu by pystray 0.19.5 (LGPL v3 or later). See licenses for source instructions.",
-                  "SetupHint.TLabel")
-        links = ttk.Frame(content)
-        links.grid(sticky="w")
-        ttk.Button(links, text="Privacy", style="Link.TButton", command=lambda: webbrowser.open(
-            "https://sidk2003.github.io/TxtSense/privacy.html")).pack(side="left")
-        ttk.Button(links, text="Third-party licenses", style="Link.TButton", command=lambda: show_licenses(window)).pack(side="left", padx=6)
-    else:
+    # The standalone installer already asks this before launching the installed app.
+    startup = None
+    if first and is_msix:
+        startup = tk.BooleanVar(window, True)
+        ttk.Checkbutton(content, text=STARTUP_LABEL, variable=startup).grid(sticky="w", pady=(10, 2))
+    if not first:
         view.line("Downloads from Hugging Face stay in your models folder. AI can make mistakes.", "SetupHint.TLabel")
     error = ttk.Label(content, textvariable=status, wraplength=text_wrap)
     status.trace_add("write", lambda *_: error.grid(sticky="w") if status.get() else error.grid_remove())
@@ -457,6 +451,15 @@ def run_first_setup(
             except (OSError, ValueError):
                 status.set("Could not save settings. Check folder permissions and try again.")
                 return
+            if startup is not None:
+                from . import store_startup
+                try:
+                    applied = store_startup.set_enabled(startup.get())
+                except (OSError, ValueError):
+                    applied = False
+                if not applied:
+                    messagebox.showwarning(APP_NAME, "Windows didn’t apply your startup choice. "
+                                           "Check Windows Settings → Apps → Startup.", parent=window)
         result = choice
         window.destroy()
 

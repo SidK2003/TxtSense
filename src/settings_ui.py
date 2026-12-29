@@ -8,6 +8,7 @@ import tkinter as tk
 from tkinter import ttk
 from tkinter import font as tkfont, messagebox
 from typing import TYPE_CHECKING
+import webbrowser
 
 from PIL import Image, ImageDraw, ImageTk
 
@@ -420,6 +421,7 @@ class SettingsWindow(tk.Toplevel):
         actions = [
             ("about", "About TxtSense", lambda: show_about(self.master)),
             ("report", "Report AI response by email…", lambda: show_report_dialog(self.master)),
+            ("privacy", "Privacy policy", lambda: webbrowser.open("https://sidk2003.github.io/TxtSense/privacy.html")),
             ("licenses", "Third-party licenses", lambda: show_licenses(self.master)),
         ]
         if not is_msix:
