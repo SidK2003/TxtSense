@@ -16,7 +16,7 @@ from . import __version__, store_dialog, store_settings
 from .about_ui import show_about, show_licenses
 from .app_icon import load_app_icon
 from .autostart import is_autostart_enabled
-from .config import AppConfig, MODELS_DIR, is_gguf
+from .config import AppConfig, MODELS_DIR, is_msix, is_gguf
 from .gpu_check import GPU
 from .languages import language_name
 from .report_ui import show_report_dialog
@@ -134,7 +134,7 @@ class SettingsWindow(tk.Toplevel):
         self.select(0)
         self.update_idletasks()
         self.minsize(self.winfo_reqwidth(), self.winfo_reqheight())
-        self.bind("<FocusIn>", lambda e: self.refresh() if e.widget is self else None)
+        self.bind("<FocusIn>", self._on_focus)
         store_dialog.present(self, self.contrast, self.tabs[0])
 
     def select(self, index):
@@ -148,6 +148,8 @@ class SettingsWindow(tk.Toplevel):
             else:
                 self.pages[i].grid_remove()
         self.refresh()
+        if is_msix and self.index == 0:
+            self._read_startup()
         self.tabs[self.index].focus_set()
         return "break"
 
@@ -214,10 +216,14 @@ class SettingsWindow(tk.Toplevel):
         self._text(row, "Explain in")
         self.autostart = tk.BooleanVar(self)
         check_type = tk.Checkbutton if self.contrast else ttk.Checkbutton
-        startup = check_type(self._row(page), text="Start with Windows", variable=self.autostart,
-                             command=self._startup, **self._indicator(radio=False))
-        startup.pack(side="left")
-        startup.bind("<Return>", lambda e: e.widget.invoke())
+        self._startup_pending = False
+        self.startup = check_type(
+            self._row(page), name="startup", text="Start with Windows", variable=self.autostart,
+            command=lambda: self._read_startup(toggle=True),
+            **self._indicator(radio=False),
+        )
+        self.startup.pack(side="left")
+        self.startup.bind("<Return>", lambda e: e.widget.invoke())
         row = self._row(page)
         self.shortcut_warning = tk.Label(
             page, font=HINT_FONT, fg=self.fg if self.contrast else TEXT_WARNING,
@@ -226,9 +232,37 @@ class SettingsWindow(tk.Toplevel):
         self._action(row, "advanced", "Advanced settings…", self._advanced, side="left")
         tk.Label(row, text="Requires restart", font=HINT_FONT, fg=self.muted, bg=self.bg).pack(side="right")
 
-    def _startup(self):
-        self.app._toggle_autostart()
-        self.autostart.set(is_autostart_enabled())
+    def _on_focus(self, event):
+        if event.widget is self:
+            self.refresh()
+            if is_msix and self.index == 0:
+                self._read_startup()
+
+    def _read_startup(self, *, toggle=False):
+        if not is_msix:
+            if toggle:
+                self.app._toggle_autostart()
+            self.autostart.set(is_autostart_enabled())
+            return
+        # WinRT may wait for Windows. Serialize reads and changes off the Tk thread.
+        if self._startup_pending:
+            return
+        self._startup_pending = True
+        self.startup.configure(state="disabled")
+
+        def apply(enabled):
+            if self.master.children.get("settings") is self:
+                self.autostart.set(enabled)
+                self.startup.configure(state="normal")
+                self._startup_pending = False
+
+        def run():
+            if toggle:
+                self.app._toggle_autostart()
+            enabled = self.app.autostart_enabled()
+            self.app.popup.post_callback(lambda: apply(enabled))
+
+        threading.Thread(target=run, name="SettingsStartup").start()
 
     def _show_conflicts(self):
         conflicts = self.app.hotkey_listener.conflicts
@@ -247,7 +281,7 @@ class SettingsWindow(tk.Toplevel):
                 messagebox.showerror("Advanced settings", "Could not open the configuration file.",
                                      parent=self.master.children["advanced"])
 
-        store_settings.show_settings(self.master, self.app._model_lock, open_config)
+        store_settings.show_settings(self.master, self.app._model_lock, None if is_msix else open_config)
 
     def _ai(self, page):
         self.picker = tk.Menu(self, tearoff=False)
@@ -379,13 +413,16 @@ class SettingsWindow(tk.Toplevel):
         brand.pack(anchor="w")
         for text, color in (("Txt", self.fg), ("Sense", self.accent)):
             tk.Label(brand, bg=self.bg, text=text, font=TITLE_FONT, fg=color, padx=0, borderwidth=0).pack(side="left")
-        self._text(header, f"Version {__version__}", font=HINT_FONT, color=self.muted)
-        for name, title, callback in (
+        edition = " · Store edition" if is_msix else ""
+        self._text(header, f"Version {__version__}{edition}", font=HINT_FONT, color=self.muted)
+        actions = [
             ("about", "About TxtSense", lambda: show_about(self.master)),
-            ("updates", "Check for updates…", self.app._check_updates),
             ("report", "Report AI response by email…", lambda: show_report_dialog(self.master)),
             ("licenses", "Third-party licenses", lambda: show_licenses(self.master)),
-        ):
+        ]
+        if not is_msix:
+            actions.insert(1, ("updates", "Check for updates…", self.app._check_updates))
+        for name, title, callback in actions:
             button = store_dialog.action(page, name, title, callback, self.contrast, link=True)
             button.pack(fill="x", pady=("5p", 0))
 
@@ -395,7 +432,8 @@ class SettingsWindow(tk.Toplevel):
             self.mode.set(app.selection_mode())
             self._show_conflicts()
             self.language.configure(text=language_name(app.config.explanation_language) + "…")
-            self.autostart.set(is_autostart_enabled())
+            if not is_msix:
+                self.autostart.set(is_autostart_enabled())
         elif self.index == 1:
             self._refresh_ai()
         elif self.index == 2:
@@ -442,5 +480,5 @@ class SettingsWindow(tk.Toplevel):
             self.unload.pack_forget()
             self.off_hint.pack(anchor="w")
         for button, available in ((self.toggle, True), (self.models, True), (self.setup, enabled),
-                                  (self.processing, not action), (self.unload, loaded)):
+                                  (self.processing, enabled and not action), (self.unload, enabled and loaded)):
             button.configure(state="normal" if available and not busy else "disabled")

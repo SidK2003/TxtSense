@@ -127,7 +127,12 @@ class DefinitionCache:
         with conn:
             removed = conn.execute("DELETE FROM definitions").rowcount
         if removed:
-            conn.execute("VACUUM")
+            # DELETE has committed. Optional space recovery must not prevent
+            # the caller from blocking writes from requests preceding the clear.
+            try:
+                conn.execute("VACUUM")
+            except sqlite3.Error:
+                pass
         return removed
 
     def clear(self) -> int:

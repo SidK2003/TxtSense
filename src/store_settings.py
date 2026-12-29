@@ -1,4 +1,4 @@
-"""Editable Store preferences. Managed engine, networking and model settings stay separate."""
+"""Editable preferences. Managed engine, networking and model settings stay separate."""
 
 import re
 import tkinter as tk
@@ -24,24 +24,50 @@ FLAGS = {"cache_enabled": "Cache explanations locally", "tray_notifications": "S
          "require_ibeam_cursor": "Require a text cursor for automatic selection"}
 
 
-def _shortcuts(data):
-    result, seen = {}, set()
+def _binding(value, label):
+    if not isinstance(value, str):
+        raise ValueError(f"Check the {label} shortcut.")
+    parts = [p.strip().upper() for p in value.split("+")]
+    if not all(p in {"CTRL", "CONTROL", "ALT", "WIN", "SUPER", "SHIFT"} for p in parts[:-1]):
+        raise ValueError(f"Use modifiers followed by one key for {label}.")
+    binding = parse_hotkey(value)
+    if binding[0] == MOD_NOREPEAT or not parts[-1]:
+        raise ValueError(f"Include a modifier such as Ctrl for {label}.")
+    return binding
+
+
+def _shortcuts(data, *, strict):
+    result, bindings = {}, {}
+    toggle = "selection_toggle_hotkey"
     for key, label in SHORTCUTS.items():
-        value = data.get(key, getattr(config.AppConfig, key))
-        if not isinstance(value, str):
-            raise ValueError(f"Check the {label} shortcut.")
-        result[key] = value.strip()
-        if not result[key] and key == "selection_toggle_hotkey":
+        default = getattr(config.AppConfig, key)
+        value = data.get(key, default)
+        if key == toggle and isinstance(value, str) and not value.strip():
+            result[key] = ""
             continue
-        parts = [p.strip().upper() for p in value.split("+")]
-        if not all(p in {"CTRL", "CONTROL", "ALT", "WIN", "SUPER", "SHIFT"} for p in parts[:-1]):
-            raise ValueError(f"Use modifiers followed by one key for {label}.")
-        binding = parse_hotkey(value)
-        if binding[0] == MOD_NOREPEAT or not parts[-1]:
-            raise ValueError(f"Include a modifier such as Ctrl for {label}.")
-        if binding in seen:
+        try:
+            bindings[key] = _binding(value, label)
+        except ValueError:
+            if strict:
+                raise
+            # The config loader falls back to the default for an omitted key.
+            bindings[key] = parse_hotkey(default)
+        else:
+            result[key] = value.strip()
+
+    if bindings["hotkey"] == bindings["ask_hotkey"]:
+        if strict:
             raise ValueError("Choose a different shortcut for each action.")
-        seen.add(binding)
+        # Keep Explain unless it would still collide with the default Ask key.
+        reset = "hotkey" if bindings["hotkey"] == parse_hotkey(config.AppConfig.ask_hotkey) else "ask_hotkey"
+        result.pop(reset, None)
+        bindings[reset] = parse_hotkey(getattr(config.AppConfig, reset))
+
+    # Older profiles can already use the new toggle's default for a lookup.
+    if bindings.get(toggle) in (bindings["hotkey"], bindings["ask_hotkey"]):
+        if strict:
+            raise ValueError("Choose a different shortcut for each action.")
+        result[toggle] = ""
     return result
 
 
@@ -57,30 +83,35 @@ def _number(key, value):
     raise ValueError(f"{label} must be between {low} and {high}.")
 
 
-def _exclusions(names):
+def _exclusions(names, *, strict):
     if not isinstance(names, (list, tuple)):
         raise ValueError("Enter one application per line.")
     result = {}
+    invalid = False
     for name in names:
         if not isinstance(name, str):
-            raise ValueError("Enter only application names.")
+            if strict:
+                raise ValueError("Enter only application names.")
+            invalid = True
+            continue
         name = name.strip().lower()
         if not name:
             continue
         if not re.fullmatch(r'[^<>:"/\\|?*\x00-\x1f]+\.exe', name):
-            raise ValueError("Enter executable names such as example.exe, one per line.")
+            if strict:
+                raise ValueError("Enter executable names such as example.exe, one per line.")
+            invalid = True
+            continue
         result[name] = None
+    if invalid and not result:
+        # Retain built-in exclusions if the entire saved list was malformed.
+        raise ValueError("No valid application names.")
     return list(result)
 
 
 def preferences(data, *, strict=False):
     """Reject bad form input. On launch ignore invalid edits without disabling valid settings."""
-    result = {}
-    try:
-        result.update(_shortcuts(data))
-    except ValueError:
-        if strict:
-            raise
+    result = _shortcuts(data, strict=strict)
     for key in LIMITS:
         if key in data:
             try:
@@ -93,7 +124,7 @@ def preferences(data, *, strict=False):
             result[key] = data[key]
     if "excluded_processes" in data:
         try:
-            result["excluded_processes"] = _exclusions(data["excluded_processes"])
+            result["excluded_processes"] = _exclusions(data["excluded_processes"], strict=strict)
         except ValueError:
             if strict:
                 raise

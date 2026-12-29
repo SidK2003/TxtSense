@@ -53,7 +53,7 @@ VSVersionInfo(
         --add-data "$Notices;Notices" `
         --add-data "$IconArtwork;assets" `
         --add-data "$PWD/assets/actions/*.png;assets/actions" `
-        --hidden-import pystray._win32 `
+        --hidden-import pystray._win32 --exclude-module src.store_startup --exclude-module src.store_notices `
         --specpath .cache/pyinstaller --workpath .cache/pyinstaller/build `
         --distpath $OutputDirectory scripts/windows_app.py
     if ($LASTEXITCODE -ne 0) { throw "The Windows executable build failed." }

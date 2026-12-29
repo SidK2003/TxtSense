@@ -11,7 +11,6 @@ Key responsibilities:
 
 from contextlib import contextmanager
 import http.client
-import os
 import re
 import secrets
 import socket
@@ -22,6 +21,7 @@ import time
 from typing import Callable, Iterator
 
 from .config import AppConfig
+from .distribution import engine_environment
 from .diagnostics import record_failure
 
 
@@ -246,7 +246,7 @@ class LlamaServerManager:
         # CREATE_NO_WINDOW prevents a black console window from flashing on Windows.
         creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         # Use a fresh key for each launch, outside the command line and settings.
-        env = {k: v for k, v in os.environ.items() if not k.startswith("LLAMA_")}
+        env = engine_environment()
         env["LLAMA_API_KEY"] = self.config.session_key
         if self.config.gpu_layers == 0:
             # Zero GPU layers alone still allows CUDA initialization and compute.
@@ -285,7 +285,7 @@ class LlamaServerManager:
                     text=True,
                     errors="replace",
                     timeout=3.0,
-                    creationflags=creation_flags,
+                    creationflags=creation_flags, env=engine_environment(),
                 )
                 self._load_mode_supported = (
                     result.returncode == 0 and "--load-mode" in result.stdout.split()

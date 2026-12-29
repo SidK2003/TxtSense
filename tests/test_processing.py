@@ -87,6 +87,7 @@ Available devices:
         first, second, _ = device_choices([DEDICATED, twin], None)
         self.assertNotEqual(first[0], second[0])
 
+    @patch("src.config.is_msix", False)
     def test_source_download_detected_without_a_settings_file(self):
         with TemporaryDirectory() as tmp:
             runtime = Path(tmp)

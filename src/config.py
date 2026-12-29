@@ -2,7 +2,7 @@
 config.py — Central configuration and path management.
 
 Source runs store data in the project folder. The standalone app stores its
-files in the Windows installation folder chosen during setup.
+files in the chosen installation folder. MSIX uses package LocalState.
 """
 
 from dataclasses import dataclass, field
@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 from . import __version__
+from .distribution import store_root
 from .branding import APP_NAME, LEGACY_NAME
 from .languages import LANGUAGES
 
@@ -21,7 +22,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 IS_FROZEN = getattr(sys, "frozen", False)
 DEFAULT_INSTALL_FOLDER = PROJECT_ROOT
 REGISTERED_INSTALL_FOLDER = None
-if IS_FROZEN:
+is_msix = store_root is not None
+if is_msix:
+    DEFAULT_INSTALL_FOLDER = store_root
+elif IS_FROZEN:
     from .install_location import installed_folder
 
     local_app_data = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
@@ -30,7 +34,8 @@ if IS_FROZEN:
 
 APP_ROOT = REGISTERED_INSTALL_FOLDER or DEFAULT_INSTALL_FOLDER
 
-RUNTIME_DIR = APP_ROOT / "runtime" / "llama"
+RUNTIME_DIR = PROJECT_ROOT / "engines" if is_msix else APP_ROOT / "runtime" / "llama"
+CUDA_DIR = APP_ROOT / "engines" / "cuda-b13171"
 MODELS_DIR = APP_ROOT / "models"
 DATA_DIR = APP_ROOT / "data"
 CACHE_TMP_DIR = APP_ROOT / ".cache" / "tmp"
@@ -162,6 +167,7 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
             if value is not None:
                 merged_data[key] = value
 
+    saved = {}
     if USER_CONFIG_FILE.exists():
         with open(USER_CONFIG_FILE, "r", encoding="utf-8") as f:
             saved = json.load(f)
@@ -169,17 +175,31 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
         # Before 1.8.9 a missing preference meant caching was enabled.
         if "cache_enabled" not in saved:
             merged_data["cache_enabled"] = True
-        # Apply the same validation as Advanced settings without filtering out
-        # standalone options such as a custom engine path or enable_thinking.
-        from .store_settings import FLAGS, LIMITS, SHORTCUTS, preferences
+
+    # Managed builds accept model choices but never an engine path or endpoint.
+    from .store_settings import FLAGS, LIMITS, SHORTCUTS, preferences
+    if is_msix:
+        allowed = {
+            "ai_enabled", "cache_enabled", "ai_hint_seen", "model_path", "known_models", "manual_models",
+            "gpu_layers", "gpu_name", "gpu_device", "explanation_language",
+            "auto_float_button", "instant_explain_mode",
+        }
+        merged_data = {k: v for k, v in {**merged_data, **saved}.items() if k in allowed}
+        merged_data.update(preferences(saved))
+        cfg.ai_enabled = False
+        cfg.gpu_layers = 0
+    elif saved:
         managed = {*FLAGS, *LIMITS, *SHORTCUTS, "excluded_processes"}
         merged_data.update({k: v for k, v in saved.items() if k not in managed})
         checked = preferences(saved)
+        # An existing lookup may own the newly introduced default toggle.
+        if checked.get("selection_toggle_hotkey") == "":
+            merged_data["selection_toggle_hotkey"] = ""
         merged_data.update({k: v for k, v in checked.items() if k in saved})
 
     if "server_exe" in merged_data:
         cfg.server_exe = _resolve_app_path(str(merged_data["server_exe"]))
-    elif not IS_FROZEN and not cfg.server_exe.is_file():
+    elif not is_msix and not IS_FROZEN and not cfg.server_exe.is_file():
         # The standalone download script also installs engines side by side.
         for backend in ("vulkan", "cpu", "cuda"):
             server = RUNTIME_DIR / backend / "llama-server.exe"
@@ -240,6 +260,13 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
             str(name).strip().lower() for name in merged_data["excluded_processes"] if str(name).strip()
         )
 
+    if is_msix:
+        cfg.ai_enabled = cfg.ai_enabled and bool(merged_data.get("model_path") and cfg.known_models)
+        cfg.instant_explain_mode &= cfg.auto_float_button
+        backend = "cuda" if cfg.gpu_device.startswith("CUDA") else "vulkan"
+        if not cfg.gpu_layers:
+            backend = "cpu"
+        cfg.server_exe = (CUDA_DIR if backend == "cuda" else RUNTIME_DIR / backend) / "llama-server.exe"
     return cfg
 
 
@@ -253,7 +280,7 @@ def ai_preferences(cfg: AppConfig, root: Path = APP_ROOT) -> dict:
         "gpu_name": cfg.gpu_name,
         "gpu_device": cfg.gpu_device,
         "model_path": _to_portable_path(cfg.model_path, root),
-        "server_exe": _to_portable_path(cfg.server_exe, root),
+        **({} if is_msix else {"server_exe": _to_portable_path(cfg.server_exe, root)}),
     }
 
 

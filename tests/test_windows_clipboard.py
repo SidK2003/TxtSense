@@ -196,6 +196,34 @@ def run():
         finally:
             backup.release()
 
+        # A real Windows Edit control performs the copy on this isolated
+        # station. Send WM_COPY directly so no input reaches the real desktop.
+        send_message = bind(user32, "SendMessageW", ctypes.c_ssize_t, wintypes.HWND,
+                            wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        editor = require(create_window(0, "EDIT", "a sunrise here", 0, 0, 0, 240, 32,
+                                       None, None, None, None))
+        try:
+            send_message(editor, 0x00B1, 2, 9)  # EM_SETSEL
+            publish(original, {text_fmt: plain, html_fmt: html})
+            request = capture.SelectionRequest(editor, os.getpid())
+
+            def copy_from_editor():
+                send_message(editor, 0x0301, 0, 0)  # WM_COPY
+                return True
+
+            with (
+                patch.object(capture, "foreground_window", return_value=editor),
+                patch.object(capture, "_copy_keys_down", return_value=False),
+                patch.object(capture, "try_uia_selected_text", return_value=None),
+                patch.object(capture, "_send_ctrl_c", side_effect=copy_from_editor),
+            ):
+                assert capture._copy_selection(request, owner, False) == "sunrise"
+            assert payload(text_fmt, len(plain)) == plain
+            assert payload(html_fmt, len(html)) == html
+            print("PASS  native Edit selection and clipboard restoration")
+        finally:
+            require(destroy(editor))
+
         # Exercise the full fallback against a real Windows clipboard. Readers
         # can open it with NULL, in which case there is no PID to compare.
         def check_reader_lookup(selection):

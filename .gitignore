@@ -38,6 +38,5 @@ temp_local
 issues
 Todo for QMF.md
 .agents
-/tests/*
-!/tests/test_privacy.py
-!/tests/test_settings.py
+/MSIX-DOSSIER.md
+/MSIX-LICENSE-AUDIT.md

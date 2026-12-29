@@ -151,6 +151,10 @@ class SessionTests(unittest.TestCase):
                              gpu_layers=0, log_path=self.root / "ai-setup.log")
         self.cfg.model_path.touch()
         self.cfg.server_exe.touch()
+        # These process mocks run outside the MSIX framework package graph.
+        env = patch("src.distribution.store_root", None)
+        env.start()
+        self.addCleanup(env.stop)
         self.server = LlamaServerManager(self.cfg)
         self.addCleanup(self.server.shutdown)
 

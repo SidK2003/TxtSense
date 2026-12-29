@@ -35,13 +35,17 @@ class SettingsTests(unittest.TestCase):
             choices = list(modes.submenu)
             self.assertEqual([item.text for item in choices], ["Show buttons", "Auto-explain", "Shortcuts only"])
             status = "Model loaded"
+            images = {factory.call_args.kwargs["icon"].tobytes()}
             for index, mode in enumerate(("float_button", "instant", "paused")):
                 choices[index](None)
                 actions.select.assert_called_with(mode)
                 controller.refresh()
+                if index:
+                    images.add(factory.return_value.icon.tobytes())
                 self.assertEqual([item.checked for item in choices], [i == index for i in range(3)])
                 self.assertTrue(choices[index].radio)
                 self.assertEqual(factory.return_value.title, f"TxtSense · {choices[index].text} · Model loaded")
+            self.assertEqual(len(images), 3)
             quit_app(None)
             actions.exit.assert_called_once_with()
 
@@ -180,7 +184,8 @@ class SettingsTests(unittest.TestCase):
             self.assertTrue(app.config.cache_enabled)
 
     def test_settings_on_private_desktop(self):
-        result = subprocess.run([sys.executable, "-B", __file__], capture_output=True, text=True, timeout=30)
+        from src.config import is_msix
+        result = subprocess.run([sys.executable, "-B", __file__, "msix" if is_msix else "exe"], capture_output=True, text=True, timeout=30)
         if result.returncode == 77:
             self.skipTest(result.stdout.strip())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -226,6 +231,7 @@ def exercise_settings():
             app.popup.root = root
             callbacks = queue.Queue()
             app.popup.post_callback = callbacks.put
+            app.autostart_enabled.return_value = False
             app.config = AppConfig(ai_enabled=False, model_path=Path("long-model-" * 18 + ".gguf"))
             app._gpu_fallback_notice = None
             app._model_switch_status = None
@@ -238,6 +244,7 @@ def exercise_settings():
             app._gpus = []
             app._selected_gpu.return_value = None
             with (patch.object(store_dialog, "high_contrast_enabled", return_value=contrast),
+                  patch.object(ui, "is_msix", "msix" in sys.argv),
                   patch.object(ui, "is_autostart_enabled", return_value=False),
                   patch.object(ui.store_settings.config, "load_config", return_value=AppConfig()),
                   patch.object(ui, "show_report_dialog") as report,
@@ -271,12 +278,23 @@ def exercise_settings():
                 assert win.mode.get() == "paused" and win.language["text"] == "German…"
                 win.language.invoke()
                 app._choose_language.assert_called_once()
-                next(w for w in widgets(win) if isinstance(w, (tk.Checkbutton, ttk.Checkbutton))).invoke()
+                if ui.is_msix:
+                    callbacks.get(timeout=3)()
+                    assert not win.autostart.get()
+                    app.autostart_enabled.return_value = True
+                win.startup.invoke()
+                if ui.is_msix:
+                    assert str(win.startup["state"]) == "disabled"
+                    callbacks.get(timeout=3)()
+                    assert win.autostart.get() and str(win.startup["state"]) == "normal"
                 app._toggle_autostart.assert_called_once()
                 button(win, "advanced").invoke()
                 advanced = root.children["advanced"]
-                button(advanced, "config").invoke()
-                app._open_config_file.assert_called_once()
+                if ui.is_msix:
+                    assert not any(w.winfo_name() == "config" for w in widgets(advanced))
+                else:
+                    button(advanced, "config").invoke()
+                    app._open_config_file.assert_called_once()
                 advanced.destroy()
                 win.tabs[0].focus_force()
                 root.update()
@@ -356,8 +374,12 @@ def exercise_settings():
                 for name, action in (("report", report), ("about", about), ("licenses", licenses)):
                     button(win, name).invoke()
                     action.assert_called_once_with(root)
-                button(win, "updates").invoke()
-                app._check_updates.assert_called_once()
+                if ui.is_msix:
+                    assert not any(w.winfo_name() == "updates" for w in widgets(win))
+                    app._check_updates.assert_not_called()
+                else:
+                    button(win, "updates").invoke()
+                    app._check_updates.assert_called_once()
                 win.select(2)  # Queue a storage result, then close before it arrives.
                 win.event_generate("<Escape>")
                 root.update()

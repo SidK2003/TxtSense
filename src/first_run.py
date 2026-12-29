@@ -24,7 +24,7 @@ from .ai_setup import EngineDependencyError, prepare_ai
 from .app_icon import set_window_icon
 from .autostart import set_autostart
 from .config import (
-    APP_ROOT, DEFAULT_INSTALL_FOLDER, MODELS_DIR, REGISTERED_INSTALL_FOLDER,
+    APP_ROOT, is_msix, DEFAULT_INSTALL_FOLDER, MODELS_DIR, REGISTERED_INSTALL_FOLDER,
     AppConfig, is_gguf, save_user_config, update_user_config,
 )
 from .gpu_check import GPU, detect_gpus, preferred_gpu
@@ -134,6 +134,9 @@ def cuda_prompt(parent: tk.Misc, fallback: str) -> bool | None:
         dialog.destroy()
 
     def open_cuda_terms():
+        if is_msix:
+            from . import store_notices
+            return store_notices.open_cuda_terms()
         import os
         from .config import IS_FROZEN, PROJECT_ROOT
         folder = PROJECT_ROOT / "Notices" if IS_FROZEN else PROJECT_ROOT / "assets" / "licenses"
@@ -164,6 +167,8 @@ def run_first_setup(
     add_model: bool = False, locate: Path | None = None, devices: list[GPU] | None = None,
 ) -> Path | None:
     """Run the installer or open just its AI page from the running application."""
+    if is_msix and choose_folder:
+        raise RuntimeError("Windows manages the MSIX installation.")
     window = tk.Tk() if parent is None else tk.Toplevel(parent)
     window.withdraw()  # Keep the unfinished window hidden during device discovery and layout.
     set_window_icon(window)
@@ -413,7 +418,10 @@ def run_first_setup(
     gpu = enable_gpu or preferred or next(iter(devices), None)
     checked = bool(enable_gpu or (preferred and (config.gpu_layers or not config.ai_enabled)))
     ttk.Label(
-        acceleration, text=f"Downloaded GGUF files stay in the {APP_NAME} models folder.",
+        acceleration, text=("GGUF files downloaded from Hugging Face stay in the app’s models folder. "
+                            "AI runs locally and can make mistakes. Report responses in Settings → About."
+                            if is_msix else
+                            f"Downloaded GGUF files stay in the {APP_NAME} models folder."),
         style="SetupHint.TLabel", wraplength=text_wrap,
     ).grid(sticky="w", pady=(0, 5))
     ttk.Label(acceleration, text="AI processing").grid(sticky="w")

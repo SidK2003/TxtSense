@@ -893,7 +893,8 @@ class ReadingTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Windows cards")
     def test_independent_cards(self):
-        result = subprocess.run([sys.executable, "-B", __file__], capture_output=True, text=True, timeout=30)
+        from src.config import is_msix
+        result = subprocess.run([sys.executable, "-B", __file__, "msix" if is_msix else "exe"], capture_output=True, text=True, timeout=30)
         if result.returncode == 77:
             self.skipTest(result.stdout.strip())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1129,5 +1130,80 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.app.read_bytes(), b"old")
 
 
+class StorePreviewTests(unittest.TestCase):
+    def test_preview_ignores_direct_registration_and_ai_preferences(self):
+        # Run with clean module imports just like a frozen Store entry point.
+        script = """
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from src import distribution, install_location
+
+distribution.store_root = Path(sys.argv[1])
+sys.frozen = True
+with patch.object(install_location, "installed_folder", side_effect=AssertionError):
+    from src import config
+assert config.APP_ROOT == distribution.store_root
+assert config.REGISTERED_INSTALL_FOLDER is None
+config.update_user_config({"ai_enabled": True, "auto_float_button": False,
+                           "instant_explain_mode": True, "host": "example.invalid"})
+cfg = config.load_config()
+assert not cfg.ai_enabled and not cfg.cache_enabled
+assert not cfg.auto_float_button and not cfg.instant_explain_mode
+assert cfg.host == "127.0.0.1"
+assert cfg.hotkey == "Ctrl+Shift+Space"
+assert cfg.selection_toggle_hotkey == "Ctrl+Space"
+assert not cfg.cache_path.exists()
+"""
+        with TemporaryDirectory() as folder:
+            subprocess.run([sys.executable, "-B", "-c", script, folder], check=True, timeout=15)
+
+    def test_store_entry_never_runs_setup_or_upgrade(self):
+        script = """
+import ctypes
+import sys
+from pathlib import Path
+from unittest.mock import patch
+import runpy
+from src import distribution
+
+def launch(flag):
+    with patch.object(sys, "argv", ["TxtSense.exe", flag]):
+        try:
+            runpy.run_module("scripts.store_app", run_name="__main__")
+        except SystemExit as exc:
+            assert "scripts.check_store" not in sys.modules
+            return exc.code
+        raise AssertionError("Missing launcher exit")
+
+root = Path(sys.argv[1])
+distribution.store_root = root
+from src import main
+with (patch.object(distribution, "package_root", return_value=root),
+      patch.object(main, "QuickMeaningApp") as app,
+      patch("src.single_instance.SingleInstanceLock") as lock,
+      patch.object(ctypes.windll.user32, "MessageBoxW", return_value=1)):
+    lock.return_value.acquire.return_value = False
+    assert launch("--check-preview") == 0
+    assert not list(root.iterdir())
+    app.assert_not_called()
+    lock.return_value.acquire.return_value = True
+    assert launch("--check-update") == 0
+    app.return_value.start.assert_called_once()
+    app.return_value.shutdown.assert_called_once()
+    lock.return_value.release.assert_called_once()
+    assert (root / "data/config.json").is_file()
+    assert not main.load_config(prepare_environment=False).cache_enabled
+    assert not list(root.rglob("*.exe"))
+"""
+        with TemporaryDirectory() as folder:
+            subprocess.run([sys.executable, "-B", "-c", script, folder], check=True, timeout=15)
+
+
 if __name__ == "__main__":
-    exercise_cards()
+    with TemporaryDirectory() as profile:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        if "msix" in sys.argv:
+            from src import distribution
+            distribution.store_root = Path(profile)
+        exercise_cards()

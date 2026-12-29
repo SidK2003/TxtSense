@@ -65,6 +65,8 @@ from .config import (
     ai_preferences,
     DATA_DIR,
     IS_FROZEN,
+    is_msix,
+    RUNTIME_DIR,
     MODELS_DIR,
     REGISTERED_INSTALL_FOLDER,
     USER_CONFIG_FILE,
@@ -104,7 +106,8 @@ class QuickMeaningApp:
                 "require_ibeam_cursor": REQUIRE_IBEAM_CURSOR,
                 "gpu_layers": GPU_LAYERS,
                 "context_size": CONTEXT_SIZE,
-                "model_path": MODEL_PATH,
+                "model_path": ("models/" + MODEL_PRESETS["qwen3.5-4b"]["filename"]
+                               if is_msix else MODEL_PATH),
             }
         )
         self._enable_tray = enable_tray
@@ -238,7 +241,8 @@ class QuickMeaningApp:
         else:
             print("  Compute Mode      : CPU-only (0 MB VRAM)")
         print(f"  Idle VRAM Unload  : {self.config.idle_unload_seconds}s")
-        print(f"  Windows Auto-Start: {'ON' if is_autostart_enabled() else 'OFF'}")
+        if not is_msix:
+            print(f"  Windows Auto-Start: {'ON' if is_autostart_enabled() else 'OFF'}")
         print("  System Tray       : Right-click tray icon for controls & exit.")
         print("=" * 64)
 
@@ -291,6 +295,8 @@ class QuickMeaningApp:
         choose_language(self.popup.root, self.config.explanation_language, save)
 
     def _check_updates(self) -> None:
+        if is_msix:
+            return
         from .updates import check_updates
 
         threading.Thread(target=check_updates, args=(self.popup,), daemon=True).start()
@@ -524,9 +530,7 @@ class QuickMeaningApp:
             return
 
         gpu = preferred_gpu(self.config, self._gpus)
-        if gpu and gpu.backend == "cuda" and server.parent in (
-            APP_ROOT / "runtime" / "llama" / "cuda", APP_ROOT / "runtime" / "llama",
-        ):
+        if gpu and gpu.backend == "cuda" and (is_msix or server.parent in (RUNTIME_DIR / "cuda", RUNTIME_DIR)):
             from . import store_cuda
             if not store_cuda.ready(server.parent):
                 self._use_cpu_fallback()
@@ -555,7 +559,7 @@ class QuickMeaningApp:
             self.config.server_exe = cpu.server_exe
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
             print(f"Could not restore CPU engine: {error}")
-            self.config.server_exe = APP_ROOT / "runtime" / "llama" / "cpu" / "llama-server.exe"
+            self.config.server_exe = RUNTIME_DIR / "cpu" / "llama-server.exe"
             self._gpu_fallback_notice = "Set up AI to restore the CPU engine"
 
     def _switch_mode(self, gpu: GPU | None) -> None:
@@ -570,7 +574,19 @@ class QuickMeaningApp:
                 return
         self._start_switch(self.config.model_path, gpu, mode_only=True)
 
+    def autostart_enabled(self) -> bool:
+        if is_msix:
+            from . import store_startup
+            return store_startup.enabled()
+        return is_autostart_enabled()
+
     def _toggle_autostart(self) -> None:
+        if is_msix:
+            from . import store_startup
+            message = store_startup.toggle_message()
+            if self.tray is not None:
+                self.tray.notify(message)
+            return
         new_state = not is_autostart_enabled()
         try:
             set_autostart(new_state)
@@ -589,6 +605,8 @@ class QuickMeaningApp:
                 self.tray.notify("Windows Auto-Start disabled.")
 
     def _open_config_file(self) -> None:
+        if is_msix:
+            return
         if not USER_CONFIG_FILE.exists():
             with self._model_lock:
                 save_user_config(self.config)
@@ -1002,6 +1020,8 @@ def _launch_process(command: list[str], folder: Path) -> None:
 
 
 def main() -> int:
+    if is_msix:
+        raise RuntimeError("Use the MSIX launcher.")
     parser = argparse.ArgumentParser(description=APP_NAME)
     parser.add_argument(
         "--test-term",

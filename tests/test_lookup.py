@@ -101,6 +101,31 @@ class LookupTests(unittest.TestCase):
             self.app._run_stream_worker(2, self.term, self.cancel)
         self.assertEqual(self.app.cache.count(), 1)
 
+    def test_failed_compaction_still_blocks_old_replies_after_clear(self):
+        import sqlite3
+
+        cache = self.app.cache
+        cache.size_bytes = Mock(return_value=0)
+        cache.put("earlier", "model", "answer")
+        # VACUUM attaches a temporary database. Deny just that step after DELETE.
+        cache._conn.set_authorizer(lambda op, *_: sqlite3.SQLITE_DENY if op == sqlite3.SQLITE_ATTACH
+                                   else sqlite3.SQLITE_OK)
+        self.assertEqual(self.app.cache_storage(clear=True), (0, 0))
+        with patch.object(self.app.client, "stream_explanation", return_value=iter(["Old answer"])):
+            self.lookup()
+        self.assertEqual(cache.count(), 0)
+
+    def test_failed_delete_keeps_entries_and_reports_failure(self):
+        import sqlite3
+
+        cache = self.app.cache
+        cache.put("earlier", "model", "answer")
+        cache._conn.execute("PRAGMA query_only=ON")
+        with self.assertRaises(sqlite3.Error):
+            self.app.cache_storage(clear=True)
+        self.assertEqual(cache.count(), 1)
+        self.assertEqual(self.app._cleared_through, 0)
+
     def test_cache_off_skips_saved_answer_and_new_write(self):
         self.app.cache.put(self.term, self.cache_model(), "Existing")
         self.app.config.cache_enabled = False
@@ -111,6 +136,27 @@ class LookupTests(unittest.TestCase):
 
     def budgets(self):
         return [json.loads(req.kwargs["body"])["max_tokens"] for req in self.conn.request.call_args_list]
+
+    def test_store_generation_failure_omits_server_details_and_cache(self):
+        self.lookup(stream("Partial", "length"), stream("Incomplete", "length"))
+        self.lookup(stream("Partial", "internal details"))
+        self.assertNotIn("internal details", str(self.app.popup.mock_calls))
+        self.assertEqual(self.app.popup.post_error.call_count, 2)
+        self.app.popup.post_done.assert_not_called()
+        self.assertEqual(self.app.cache.count(), 0)
+
+    def test_store_retry_and_cache_use_new_streaming_key(self):
+        from src import store_safety
+        with patch.object(store_safety, "REVISION", ""):
+            old = self.cache_model()
+        self.app.cache.put(self.term, old, "Legacy")
+        self.assertNotEqual(old, self.cache_model())
+        self.lookup(stream("First attempt", "length"), stream("Computing", "stop"))
+        self.assertEqual(self.app.popup.post_begin_stream.call_count, 2)
+        self.assertEqual(self.app.cache.get(self.term, self.cache_model()), "Computing")
+        self.lookup()
+        self.app.popup.post_lookup_result.assert_called_once()
+        self.assertEqual(self.conn.request.call_count, 2)
 
     def test_safety_streams_before_generation_finishes(self):
 

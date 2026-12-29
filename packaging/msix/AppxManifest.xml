@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+         IgnorableNamespaces="uap uap5 rescap">
+  <Identity Name="TxtSense.DictionaryPreview" Publisher="CN=TxtSense Development"
+            Version="@VERSION@" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>TxtSense</DisplayName>
+    <PublisherDisplayName>TxtSense Development</PublisherDisplayName>
+    <Logo>Logos\Store.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+    <PackageDependency Name="Microsoft.VCLibs.140.00.UWPDesktop" MinVersion="14.0.33728.0"
+                       Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />
+  </Dependencies>
+  <Resources><Resource Language="en-US" /></Resources>
+  <Applications>
+    <Application Id="TxtSense" Executable="TxtSense.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="TxtSense" Description="Offline dictionary and optional local AI"
+          BackgroundColor="#191C20" Square150x150Logo="Logos\Tile.png" Square44x44Logo="Logos\Small.png"/>
+      <Extensions>
+        <uap5:Extension Category="windows.startupTask" Executable="TxtSense.exe"
+                        EntryPoint="Windows.FullTrustApplication">
+          <uap5:StartupTask TaskId="TxtSenseStartup" Enabled="false" DisplayName="TxtSense"/>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
+</Package>

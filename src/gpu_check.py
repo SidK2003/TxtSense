@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
 from .branding import APP_NAME
+from .distribution import engine_environment
 from .config import AppConfig, IS_FROZEN, PROJECT_ROOT, RUNTIME_DIR
 
 
@@ -48,7 +49,7 @@ def parse_devices(output: str) -> list[GPU]:
 
 def list_devices(server: Path) -> list[GPU]:
     result = subprocess.run(
-        [str(server), "-v", "--list-devices"], cwd=server.parent, capture_output=True,
+        [str(server), "-v", "--list-devices"], cwd=server.parent, capture_output=True, env=engine_environment(),
         text=True, errors="replace", timeout=8, creationflags=subprocess.CREATE_NO_WINDOW,
     )
     return parse_devices(result.stdout + "\n" + result.stderr) if result.returncode == 0 else []
