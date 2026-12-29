@@ -198,6 +198,7 @@ class CaptureTests(unittest.TestCase):
         app._shutdown_lock = threading.Lock()
         app._switch_cancel = threading.Event()
         app._cancel_active_stream = Mock()
+        app._cache_lock = threading.Lock()
         app.tray = app.cache = None
         app.mouse_monitor, app.hotkey_listener, app.server = Mock(), Mock(), Mock()
         copying, resume, stopped = threading.Event(), threading.Event(), threading.Event()
@@ -265,6 +266,23 @@ class CaptureTests(unittest.TestCase):
         app._start_lookup.assert_called_once_with("fresh text", 12, 34, "fresh text")
         self.finish.assert_called_once_with(self.backup, 8, 300)
 
+    def test_conflicts_are_independent_and_clear_on_recovery(self):
+        from src import hotkey
+        report = Mock()
+        listener = hotkey.GlobalHotkeyListener(
+            "Ctrl+Shift+Space", Mock(), Mock(), additional_hotkey=("Ctrl+Space", Mock()),
+            ask_hotkey=("Ctrl+Alt+Space", Mock()), on_conflicts=report,
+        )
+        with patch.object(hotkey, "user32") as windows:
+            windows.RegisterHotKey.side_effect = [False, False, True, True, True, True]
+            windows.GetMessageW.return_value = 0
+            listener._run_loop()
+            report.assert_called_once_with(("Explain (Ctrl+Shift+Space)", "Switch selection mode (Ctrl+Space)"))
+            windows.UnregisterHotKey.assert_called_once_with(None, listener.ASK_ID)
+            listener._run_loop()
+            report.assert_called_with(())
+            self.assertEqual(listener.conflicts, ())
+
     def test_ask_hotkey_conflict_does_not_disable_explain(self):
         from src import hotkey
         listener = hotkey.GlobalHotkeyListener("Ctrl+Shift+Space", Mock(), Mock(),
@@ -275,6 +293,7 @@ class CaptureTests(unittest.TestCase):
             listener._run_loop()
             self.assertFalse(listener._ask_registered)
             self.assertIsNone(listener._register_error)
+            self.assertEqual(listener.conflicts, ("Ask (Ctrl+Alt+Space)",))
             windows.UnregisterHotKey.assert_called_once_with(None, listener.HOTKEY_ID)
 
     def test_selection_toggle_pauses_both_mouse_modes_and_resumes_with_buttons(self):
@@ -284,6 +303,7 @@ class CaptureTests(unittest.TestCase):
             with self.subTest(instant=instant), TemporaryDirectory() as folder:
                 app = self.make_app()
                 app._model_lock = threading.Lock()
+                app.hotkey_listener = Mock(conflicts=())
                 app.config = AppConfig(instant_explain_mode=instant)
                 app.tray = Mock()
                 app._instant_explain_enabled = instant

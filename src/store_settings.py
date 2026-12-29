@@ -200,6 +200,9 @@ def show_settings(root, lock, open_config=None):
         data["excluded_processes"] = names.get("1.0", "end-1c").splitlines()
         try:
             changes = preferences(data, strict=True)
+            # An open setup window may already have changed this preference.
+            if changes["cache_enabled"] == saved.cache_enabled:
+                changes.pop("cache_enabled")
             with lock:
                 config.update_user_config(changes)
         except ValueError as exc:

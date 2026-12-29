@@ -9,6 +9,7 @@ Benefits:
 3. Never caches `"Unknown term"` or errors.
 """
 
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import threading
@@ -121,15 +122,32 @@ class DefinitionCache:
             row = self._conn.execute("SELECT COUNT(*) FROM definitions").fetchone()
             return int(row[0]) if row else 0
 
+    @staticmethod
+    def _clear(conn: sqlite3.Connection) -> int:
+        with conn:
+            removed = conn.execute("DELETE FROM definitions").rowcount
+        if removed:
+            conn.execute("VACUUM")
+        return removed
+
     def clear(self) -> int:
         """Delete all cached entries and return how many rows were removed."""
         with self._lock:
-            cur = self._conn.execute("DELETE FROM definitions")
-            self._conn.commit()
-            removed = cur.rowcount
-            if removed:
-                self._conn.execute("VACUUM")
-            return removed
+            return self._clear(self._conn)
+
+    @classmethod
+    def stored_entries(cls, path: Path, *, clear: bool) -> tuple[int, int]:
+        """Manage an inactive cache without opening a lookup session or creating a database."""
+        try:
+            path.stat()
+        except FileNotFoundError:
+            return 0, 0
+        mode = "rw" if clear else "ro"
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode={mode}", uri=True, timeout=1)) as conn:
+            if clear:
+                cls._clear(conn)
+            count = conn.execute("SELECT COUNT(*) FROM definitions").fetchone()[0]
+            return count, path.stat().st_size
 
     def close(self) -> None:
         """Close the SQLite connection cleanly on shutdown."""

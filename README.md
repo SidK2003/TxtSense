@@ -40,7 +40,7 @@
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>   | **[Ask](#quick-ask)** a question about the selection using local AI.                                                   |
 | <kbd>Ctrl</kbd> + <kbd>Space</kbd>                    | **Switch** between selection buttons and keyboard-only mode.                                                           |
 
-English explanations check the built-in dictionary and previously cached answers before loading the model. Ask starts loading the model while you type. All lookups run on your PC.
+English explanations check the built-in dictionary first. If caching is on, TxtSense also checks for a matching answer before loading the model. Ask starts loading the model while you type. All lookups run on your PC.
 
 Local AI uses additional guidance and checks streamed and cached answers for a small set of English phrases. The filter can withhold an answer quoting one of those phrases even in a neutral explanation. It can miss harmful wording, particularly in other languages. The offline dictionary is independent of the AI filter.
 
@@ -138,7 +138,7 @@ After you send the first question, the input stays focused. You can draft your n
 
 ### Tray controls
 
-[What’s new in TxtSense 1.8.7](CHANGELOG.md#v187)
+[What’s new in TxtSense 1.8.9](CHANGELOG.md#v189)
 
 - Click the magnifying glass to open Settings. Click again to bring the same window forward. Hover to see the selection mode and AI status.
 - Right-click for **Open settings**, **Saved terms**, **Selection mode** or **Exit TxtSense**. Closing Settings with × or Escape leaves TxtSense running.
@@ -148,7 +148,7 @@ After you send the first question, the input stays focused. You can draft your n
 
 Open **Settings → Local AI** to manage the engine and model.
 
-- Choose **Set up AI** to configure local AI. If you move the file, choose **Locate model**. **Disable AI** keeps English dictionary lookups and matching cached answers available. Select English under **General → Explain in** for dictionary-only use.
+- Choose **Set up AI** to configure local AI. If you move the file, choose **Locate model**. **Disable AI** keeps English dictionary lookups available. Matching cached answers remain available if caching is on. Select English under **General → Explain in** for dictionary-only use.
 - Choose **Change** beside **Processing** to switch between CPU and an available GPU without restarting. TxtSense keeps the same model and loads it on the next AI request. On systems with only integrated graphics, CPU is the default. You can try a listed integrated GPU at any time.
 - **Manage models** lists GGUFs in the app’s `models` folder and files you’ve set up elsewhere. Choose **Locate** to reconnect a moved file or **Add model** to browse for another file or download a missing preset. Presets already in the folder appear grayed out. Files you picked yourself are marked **(manually added)**.
 - **Unload model** releases memory after any current answer finishes. The next AI request loads the model again.
@@ -160,6 +160,14 @@ Mouse lookups and the Explain and Ask shortcuts skip apps in `excluded_processes
 Open **Settings → About** to see the version and app information. **Third-party licenses** opens a local reader with a list of notices. The version label is informational.
 
 ## Settings
+
+### Shortcuts and the AI cache in 1.8.9
+
+If Windows cannot register Explain, Ask or Switch selection mode, **Settings → General** lists the affected shortcuts. The tray tooltip also flags a conflict. Choose **Advanced settings → Shortcuts**, change the combination, save, exit from the tray and reopen TxtSense. Other available shortcuts keep working. Ask requires local AI.
+
+New profiles start with caching off. During AI setup, select **Keep AI explanations on this PC for faster lookups** to enable it. The choice applies when setup succeeds. Command-line setup offers the same choice. Upgrades keep the previous setting, including the earlier default of on for older profiles without a saved choice.
+
+**General → Advanced settings → Preferences → Cache explanations locally** controls `cache_enabled`. After editing Advanced settings, save and restart TxtSense. Turning caching off stops reuse and storage of explanations. To delete old entries, choose **Settings → Storage → Clear cache** and confirm. This works even when caching is off. Saved terms stay intact. Ask and follow-ups bypass the cache.
 
 Choose **Settings → General → Advanced settings**. Use Shortcuts to change Explain, Ask and the selection mode shortcut. Leave the selection mode shortcut blank to disable it. Excluded apps accepts one executable name per line. Preferences controls caching, notifications, cursor detection and timeouts. Local AI controls context size, answer limits and temperature. **Restore defaults** resets the form. Click **Save changes**, exit through the tray and reopen TxtSense to apply your changes. **Preferences → Open configuration file** opens `data/config.json` for manual edits.
 

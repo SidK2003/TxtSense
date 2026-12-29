@@ -111,7 +111,10 @@ class GlobalHotkeyListener:
         on_key_down: Callable[[], bool],
         additional_hotkey: tuple[str, Callable[[], None]] | None = None,
         ask_hotkey: tuple[str, Callable[[int], None]] | None = None,
+        on_conflicts: Callable[[tuple[str, ...]], None] | None = None,
     ) -> None:
+        self._on_conflicts = on_conflicts
+        self.conflicts: tuple[str, ...] = ()
         self._ask_hotkey = ask_hotkey
         self._ask_registered = False
         self.hotkey_str = hotkey_str
@@ -155,6 +158,20 @@ class GlobalHotkeyListener:
         self._ask_hotkey = shortcut
         if self._thread_id:
             user32.PostThreadMessageW(self._thread_id, WM_REFRESH_ASK, 0, 0)
+
+    def _report_conflicts(self) -> None:
+        failed = []
+        if not self._registered:
+            failed.append(f"Explain ({self.hotkey_str})")
+        if self._additional_hotkey and not self.additional_registered:
+            failed.append(f"Switch selection mode ({self._additional_hotkey[0]})")
+        if self._ask_hotkey and not self._ask_registered:
+            failed.append(f"Ask ({self._ask_hotkey[0]})")
+        conflicts = tuple(failed)
+        if conflicts != self.conflicts:
+            self.conflicts = conflicts
+            if self._on_conflicts:
+                self._on_conflicts(conflicts)
 
     def _register_ask(self) -> None:
         if self._ask_registered:
@@ -234,12 +251,14 @@ class GlobalHotkeyListener:
         keyboard_hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._key_proc, None, 0)
         if not keyboard_hook:
             print(f"[warning] Could not install the keyboard dismissal hook (Win32 error {ctypes.get_last_error()}).")
+        self._report_conflicts()
         self._ready.set()
         msg = wintypes.MSG()
         try:
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                 if msg.message == WM_REFRESH_ASK:
                     self._register_ask()
+                    self._report_conflicts()
                 if msg.message != WM_HOTKEY:
                     continue
                 if msg.wParam == self.HOTKEY_ID and self._registered:

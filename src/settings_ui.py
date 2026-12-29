@@ -3,6 +3,7 @@
 from collections import Counter
 from pathlib import Path
 import sqlite3
+import threading
 import tkinter as tk
 from tkinter import ttk
 from tkinter import font as tkfont, messagebox
@@ -21,7 +22,7 @@ from .languages import language_name
 from .report_ui import show_report_dialog
 from .ui_style import (
     ACTION_FONT, BG_BUTTON_HOVER, BG_HEADER, BODY_FONT, BORDER_COLOR, BRASS,
-    FIELD_EDGE, HINT_FONT, TITLE_FONT, dialog_style,
+    FIELD_EDGE, HINT_FONT, TITLE_FONT, TEXT_WARNING, dialog_style,
 )
 
 if TYPE_CHECKING:
@@ -122,6 +123,7 @@ class SettingsWindow(tk.Toplevel):
         self.bind("<Control-Tab>", lambda _: self.select(self.index + 1))
         self.bind("<Control-Shift-Tab>", lambda _: self.select(self.index - 1))
         self._general(self.pages[0])
+        self._show_conflicts()
         self._ai(self.pages[1])
         self._storage(self.pages[2])
         self._about(self.pages[3])
@@ -217,12 +219,25 @@ class SettingsWindow(tk.Toplevel):
         startup.pack(side="left")
         startup.bind("<Return>", lambda e: e.widget.invoke())
         row = self._row(page)
+        self.shortcut_warning = tk.Label(
+            page, font=HINT_FONT, fg=self.fg if self.contrast else TEXT_WARNING,
+            bg=self.bg, justify="left", wraplength="300p",
+        )
         self._action(row, "advanced", "Advanced settings…", self._advanced, side="left")
         tk.Label(row, text="Requires restart", font=HINT_FONT, fg=self.muted, bg=self.bg).pack(side="right")
 
     def _startup(self):
         self.app._toggle_autostart()
         self.autostart.set(is_autostart_enabled())
+
+    def _show_conflicts(self):
+        conflicts = self.app.hotkey_listener.conflicts
+        if conflicts:
+            self.shortcut_warning.configure(text="Unavailable: " + ", ".join(conflicts) +
+                                            ". Change shortcuts in Advanced settings.")
+            self.shortcut_warning.pack(anchor="w", pady=(5, 0))
+        else:
+            self.shortcut_warning.pack_forget()
 
     def _advanced(self):
         def open_config():
@@ -288,10 +303,13 @@ class SettingsWindow(tk.Toplevel):
 
     def _storage(self, page):
         self._text(page, "AI cache", font=TITLE_FONT)
-        self._hint(page, "Previously generated explanations can be reused offline.")
+        self._cache_busy = False
+        self._cache_refresh_pending = False
+        self._hint(page, "Turning caching off keeps previous entries until you clear them.")
         row = self._row(page)
         self.clear = self._action(row, "clear", "Clear cache…", self._clear_cache)
-        self.cache_stats = self._text(row, "", font=ACTION_FONT, color=self.accent)
+        self.clear.configure(state="disabled")
+        self.cache_stats = self._text(row, "", font=ACTION_FONT, color=self.accent, wraplength="205p")
         tk.Frame(page, bg=self.bg, height="14p").pack()
         self._text(self._row(page), "Saved terms", font=TITLE_FONT)
         self._hint(page, "Clearing the cache keeps your saved terms intact.")
@@ -299,13 +317,57 @@ class SettingsWindow(tk.Toplevel):
         self._action(row, "saved", "Open saved terms", self.app.popup.post_open_saved_terms, side="left")
 
     def _clear_cache(self):
-        if messagebox.askyesno("Clear AI cache", "Delete all cached AI explanations?\n\n"
-                               "Your saved terms will be kept.", parent=self, default="no"):
+        if self._cache_busy:
+            return
+        # The native dialog can return focus to Settings before askyesno returns.
+        self._cache_busy = True
+        try:
+            confirmed = messagebox.askyesno(
+                "Clear AI cache", "Delete all cached AI explanations?\n\nYour saved terms will be kept.",
+                parent=self, default="no")
+        finally:
+            self._cache_busy = False
+        if confirmed or self._cache_refresh_pending:
+            self._cache_refresh_pending = False
+            self._read_cache(clear=confirmed)
+
+    def _read_cache(self, *, clear=False):
+        if self._cache_busy:
+            self._cache_refresh_pending = True
+            return
+        self._cache_busy = True
+        self.clear.configure(state="disabled")
+        self.cache_stats.configure(text="Clearing…" if clear else "Checking…")
+        app = self.app
+
+        def finish(result):
+            if self.master.children.get("settings") is not self:
+                return
+            self._cache_busy = False
+            if result is None:
+                self.cache_stats.configure(text="Cache unavailable. Reopen Storage to retry.")
+                if clear:
+                    messagebox.showerror("AI cache", "Could not clear the cache. Please try again.", parent=self)
+            else:
+                count, size = result
+                stats = f"{count:,} {'entry' if count == 1 else 'entries'} · {_size(size)}"
+                if not app.config.cache_enabled:
+                    stats = "Cache off" + (f" · {stats}" if count else "")
+                self.cache_stats.configure(text=stats)
+                self.clear.configure(state="normal" if count else "disabled")
+            if self._cache_refresh_pending:
+                self._cache_refresh_pending = False
+                if self.index == 2:
+                    self._read_cache()
+
+        def work():
             try:
-                self.app.cache.clear()
+                result = app.cache_storage(clear=clear)
             except (OSError, sqlite3.Error):
-                messagebox.showerror("AI cache", "Could not clear the cache.", parent=self)
-            self.refresh()
+                result = None
+            app.popup.post_callback(lambda: finish(result))
+
+        threading.Thread(target=work, name="CacheStorage").start()
 
     def _about(self, page):
         header = tk.Frame(page, bg=self.bg)
@@ -331,22 +393,13 @@ class SettingsWindow(tk.Toplevel):
         app = self.app
         if self.index == 0:
             self.mode.set(app.selection_mode())
+            self._show_conflicts()
             self.language.configure(text=language_name(app.config.explanation_language) + "…")
             self.autostart.set(is_autostart_enabled())
         elif self.index == 1:
             self._refresh_ai()
         elif self.index == 2:
-            count = 0
-            stats = "Cache off" if not app.config.cache_enabled else "Cache unavailable"
-            if app.cache is not None:
-                try:
-                    size = _size(app.cache.size_bytes())
-                    count = app.cache.count()
-                    stats = f"{count:,} {'entry' if count == 1 else 'entries'} · {size}"
-                except (OSError, sqlite3.Error):
-                    stats = "Cache unavailable"
-            self.cache_stats.configure(text=stats)
-            self.clear.configure(state="normal" if count else "disabled")
+            self._read_cache()
 
     def _fit(self, text, width):
         # The picker retains full names, including directories for duplicate files.

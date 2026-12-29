@@ -1,6 +1,7 @@
 """Tray dispatch, Settings state and live controls without a desktop app installation."""
 
 from pathlib import Path
+import queue
 import subprocess
 import sys
 import threading
@@ -78,6 +79,106 @@ class SettingsTests(unittest.TestCase):
         app.server.unload.assert_called_once_with("manual")
         self.assertIsNone(app._model_switch_status)
 
+    def test_fresh_and_upgraded_cache_defaults(self):
+        from tempfile import TemporaryDirectory
+        from src import config
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            with patch.object(config, "USER_CONFIG_FILE", path):
+                self.assertFalse(config.load_config(prepare_environment=False).cache_enabled)
+                config.update_user_config({"ai_enabled": False}, config_file=path)
+                self.assertFalse(config.load_config(prepare_environment=False).cache_enabled)
+                path.write_text('{"ai_enabled": false}')
+                self.assertTrue(config.load_config(prepare_environment=False).cache_enabled)
+                for choice in (False, True):
+                    config.update_user_config({"cache_enabled": choice}, config_file=path)
+                    self.assertEqual(config.load_config(prepare_environment=False).cache_enabled, choice)
+
+    def test_clear_protected_cache_while_off(self):
+        from contextlib import closing
+        from tempfile import TemporaryDirectory
+        from src.main import QuickMeaningApp
+        from src.config import AppConfig
+        from src.protected_storage import ProtectedCache, ProtectedTerms
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "cache.db"
+            app = QuickMeaningApp.__new__(QuickMeaningApp)
+            app.config = AppConfig(cache_path=path, cache_enabled=False)
+            app._cache_lock, app._stream_lock = threading.Lock(), threading.Lock()
+            app._request_counter = 7
+            app._cache_factory, app.cache = ProtectedCache, None
+            self.assertEqual(app.cache_storage(), (0, 0))
+            self.assertFalse(path.exists())
+            saves = ProtectedTerms(path.with_name("saved_terms.db"))
+            saves.save("term", "keep")
+            with closing(ProtectedCache(path)) as cache:
+                cache.put("sample", "model", "value")
+            self.assertEqual(app.cache_storage()[0], 1)
+            self.assertEqual(app.cache_storage(clear=True)[0], 0)
+            self.assertIsNone(app.cache)
+            self.assertFalse(app.config.cache_enabled)
+            with closing(ProtectedCache(path)) as cache:
+                self.assertEqual(cache.count(), 0)
+            self.assertEqual(saves.list()[0].meaning, "keep")
+
+    def test_locked_cache_is_retryable_without_recreating_it(self):
+        from contextlib import closing
+        import sqlite3
+        from tempfile import TemporaryDirectory
+        from src.cache_db import DefinitionCache
+        from src.protected_storage import ProtectedCache
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "old cache #1.db"
+            with closing(ProtectedCache(path)) as cache:
+                cache.put("term", "model", "answer")
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("BEGIN IMMEDIATE")
+                with self.assertRaises(sqlite3.OperationalError):
+                    DefinitionCache.stored_entries(path, clear=True)
+                db.rollback()
+            self.assertEqual(DefinitionCache.stored_entries(path, clear=False)[0], 1)
+            self.assertEqual(DefinitionCache.stored_entries(path, clear=True)[0], 0)
+
+    def test_shortcut_warning_respects_notifications_and_stale_results(self):
+        from src.main import QuickMeaningApp
+
+        failed = ("Explain (Ctrl+Shift+Space)",)
+        app = Mock(_is_shutting_down=False)
+        app.hotkey_listener.conflicts = failed
+        app.config.tray_notifications = False
+        QuickMeaningApp._shortcut_status_changed(app, failed)
+        app._refresh_tray.assert_called_once()
+        app.tray.notify.assert_not_called()
+        app.config.tray_notifications = True
+        QuickMeaningApp._shortcut_status_changed(app, failed)
+        self.assertIn("Ctrl+Shift+Space", app.tray.notify.call_args.args[0])
+        app.hotkey_listener.conflicts = ()
+        QuickMeaningApp._shortcut_status_changed(app, failed)
+        app.tray.notify.assert_called_once()
+
+    def test_ai_setup_changes_cache_only_after_success(self):
+        from src import main
+        from dataclasses import replace
+
+        app = Mock(config=main.AppConfig(ai_enabled=False), _is_shutting_down=False)
+        app._model_lock, app._shutdown_lock = threading.Lock(), threading.Lock()
+        candidate = replace(app.config, cache_enabled=True)
+        with patch.object(main, "load_config", return_value=app.config), patch.object(main, "update_user_config") as save:
+            save.side_effect = OSError
+            with self.assertRaises(OSError):
+                main.QuickMeaningApp._apply_ai(app, candidate, setup_cache=False)
+            self.assertFalse(app.config.cache_enabled)
+            save.side_effect = None
+            main.QuickMeaningApp._apply_ai(app, candidate, setup_cache=False)
+            self.assertTrue(save.call_args.args[0]["cache_enabled"])
+            self.assertTrue(app.config.cache_enabled)
+            main.QuickMeaningApp._apply_ai(app, replace(candidate, cache_enabled=False))
+            self.assertNotIn("cache_enabled", save.call_args.args[0])
+            self.assertTrue(app.config.cache_enabled)
+
     def test_settings_on_private_desktop(self):
         result = subprocess.run([sys.executable, "-B", __file__], capture_output=True, text=True, timeout=30)
         if result.returncode == 77:
@@ -123,14 +224,17 @@ def exercise_settings():
             root.tk.call("tk", "scaling", scale / 75)
             app = Mock()
             app.popup.root = root
+            callbacks = queue.Queue()
+            app.popup.post_callback = callbacks.put
             app.config = AppConfig(ai_enabled=False, model_path=Path("long-model-" * 18 + ".gguf"))
             app._gpu_fallback_notice = None
             app._model_switch_status = None
             app._ai_action.return_value = "Set up AI"
             app.server.is_running.return_value = False
             app.selection_mode.return_value = "float_button"
-            app.cache.size_bytes.return_value = 16384
-            app.cache.count.return_value = 2
+            app.hotkey_listener.conflicts = ()
+            app.config.cache_enabled = True
+            app.cache_storage.return_value = (2, 16384)
             app._gpus = []
             app._selected_gpu.return_value = None
             with (patch.object(store_dialog, "high_contrast_enabled", return_value=contrast),
@@ -145,6 +249,20 @@ def exercise_settings():
                 ui.show_settings(app)
                 assert root.children["settings"] is win
                 assert win.mode.get() == "float_button"
+                app.hotkey_listener.conflicts = ("Explain (Ctrl+Shift+Space)",)
+                win.refresh()
+                root.update()
+                assert win.shortcut_warning.winfo_ismapped() and "Ctrl+Shift+Space" in win.shortcut_warning["text"]
+                app.hotkey_listener.conflicts = ()
+                win.refresh()
+                root.update()
+                assert not win.shortcut_warning.winfo_ismapped()
+
+                def wait_cache():
+                    while win._cache_busy:
+                        callbacks.get(timeout=3)()
+                    root.update_idletasks()
+
                 win.radios[1].invoke()
                 app._set_selection_mode.assert_called_once_with("instant")
                 app.selection_mode.return_value = "paused"
@@ -208,36 +326,44 @@ def exercise_settings():
                 for i in (1, 2, 3, 0):
                     win.tabs[i].invoke()
                     root.update()
+                    if i == 2:
+                        wait_cache()
                     assert [page.winfo_ismapped() for page in win.pages] == [int(j == i) for j in range(4)]
                     assert size == win.geometry().split("+")[0], (scale, i, size, win.geometry())
                     for widget in widgets(win.pages[i]):
                         if widget.winfo_ismapped() and isinstance(widget, (tk.Label, tk.Button, ttk.Button)):
                             assert widget.winfo_width() >= widget.winfo_reqwidth(), (scale, widget["text"])
                 win.select(2)
+                wait_cache()
                 assert win.cache_stats["text"] == "2 entries · 16.0 KiB"
-                with patch.object(ui.messagebox, "askyesno", side_effect=[False, True]):
-                    win.clear.invoke()
-                    app.cache.clear.assert_not_called()
-                    app.cache.count.return_value = 0
-                    win.clear.invoke()
-                    app.cache.clear.assert_called_once()
-                    assert str(win.clear["state"]) == "disabled"
-                button(win, "saved").invoke()
-                app.popup.post_open_saved_terms.assert_called_once()
-                app.cache = None
                 app.config.cache_enabled = False
                 win.refresh()
-                assert win.cache_stats["text"] == "Cache off"
+                wait_cache()
+                assert win.cache_stats["text"] == "Cache off · 2 entries · 16.0 KiB"
+                app.cache_storage.reset_mock()
+                with patch.object(ui.messagebox, "askyesno", side_effect=[False, True]):
+                    win.clear.invoke()
+                    app.cache_storage.assert_not_called()
+                    app.cache_storage.return_value = (0, 0)
+                    win.clear.invoke()
+                    assert str(win.clear["state"]) == "disabled"
+                    wait_cache()
+                    app.cache_storage.assert_called_once_with(clear=True)
+                    assert win.cache_stats["text"] == "Cache off"
+                button(win, "saved").invoke()
+                app.popup.post_open_saved_terms.assert_called_once()
                 win.select(3)
                 for name, action in (("report", report), ("about", about), ("licenses", licenses)):
                     button(win, name).invoke()
                     action.assert_called_once_with(root)
                 button(win, "updates").invoke()
                 app._check_updates.assert_called_once()
+                win.select(2)  # Queue a storage result, then close before it arrives.
                 win.event_generate("<Escape>")
                 root.update()
                 assert "settings" not in root.children
                 ui.refresh_settings(root)
+                callbacks.get(timeout=3)()
                 app.shutdown.assert_not_called()
     finally:
         root.destroy()

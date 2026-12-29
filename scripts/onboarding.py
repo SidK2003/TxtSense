@@ -215,6 +215,11 @@ def run_onboarding(no_launch: bool = False) -> int:
             )
             print("   -> Auto Floating Button: PAUSED (hotkey only)")
             print(f"   -> How to use: Select any text with your cursor and press the hotkey ({hotkey_hint}).")
+    cfg.cache_enabled = _ask_yes_no(
+        "Keep AI explanations on this PC for faster repeat lookups?\n"
+        "   Ask and follow-ups are excluded. Clear entries in Settings > Storage.",
+        default=cfg.cache_enabled,
+    )
     cfg.auto_float_button = enable_float
     if cfg.selection_toggle_hotkey:
         print(f"   -> Press {cfg.selection_toggle_hotkey} to switch between selection buttons and keyboard only.")
@@ -223,6 +228,7 @@ def run_onboarding(no_launch: bool = False) -> int:
     if USER_CONFIG_FILE.exists():
         changes = {
             **ai_preferences(cfg),
+            "cache_enabled": cfg.cache_enabled,
             "auto_float_button": enable_float,
             "instant_explain_mode": enable_instant,
         }
